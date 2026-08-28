@@ -303,3 +303,136 @@ def delete_profile(profile_id):
         return cur.rowcount > 0
     finally:
         conn.close()
+
+
+# --- companies (Phase 4: Company List & ATS Detection) ------------------------
+
+
+def list_companies():
+    """List all tracked companies ordered by id ascending."""
+    conn = get_connection()
+    try:
+        rows = conn.execute("SELECT * FROM companies ORDER BY id ASC").fetchall()
+        return _to_dicts(rows)
+    finally:
+        conn.close()
+
+
+def get_company(company_id):
+    """Fetch one company by id, or None."""
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM companies WHERE id = ?", (company_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def _company_name_exists(name, exclude_id=None):
+    """Check for duplicate company name (case-insensitive, trimmed)."""
+    conn = get_connection()
+    try:
+        if exclude_id is not None:
+            row = conn.execute(
+                "SELECT id FROM companies WHERE lower(name) = lower(?) AND id != ? LIMIT 1",
+                (name, exclude_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id FROM companies WHERE lower(name) = lower(?) LIMIT 1", (name,)
+            ).fetchone()
+        return row is not None
+    finally:
+        conn.close()
+
+
+def create_company(name, careers_url, ats_type="unsupported"):
+    """Insert a new company. Raises ValueError on blank fields or duplicate name.
+
+    Returns the inserted row.
+    """
+    if not name or not str(name).strip():
+        raise ValueError("company name is required")
+    if not careers_url or not str(careers_url).strip():
+        raise ValueError("careers URL is required")
+    name = str(name).strip()
+    careers_url = str(careers_url).strip()
+    if ats_type not in ("greenhouse", "lever", "unsupported"):
+        ats_type = "unsupported"
+    if _company_name_exists(name):
+        raise ValueError(f"company '{name}' already exists")
+    conn = get_connection()
+    try:
+        cur = conn.execute(
+            "INSERT INTO companies (name, careers_url, ats_type, created_at) VALUES (?, ?, ?, ?)",
+            (name, careers_url, ats_type, _now()),
+        )
+        conn.commit()
+        company_id = cur.lastrowid
+    finally:
+        conn.close()
+    return get_company(company_id)
+
+
+def update_company(company_id, **fields):
+    """Update allowed company fields. Returns updated row or None if not found.
+
+    Allowed keys: name, careers_url, ats_type, last_checked.
+    Raises ValueError for unknown fields, blank name/url, or duplicate name.
+    """
+    allowed = {"name", "careers_url", "ats_type", "last_checked"}
+    unknown = set(fields) - allowed
+    if unknown:
+        raise ValueError(f"not editable: {', '.join(sorted(unknown))}")
+    if not fields:
+        return get_company(company_id)
+    updates = {}
+    if "name" in fields:
+        name = str(fields["name"]).strip() if fields["name"] is not None else ""
+        if not name:
+            raise ValueError("company name is required")
+        if _company_name_exists(name, exclude_id=company_id):
+            raise ValueError(f"company '{name}' already exists")
+        updates["name"] = name
+    if "careers_url" in fields:
+        url = str(fields["careers_url"]).strip() if fields["careers_url"] is not None else ""
+        if not url:
+            raise ValueError("careers URL is required")
+        updates["careers_url"] = url
+    if "ats_type" in fields:
+        at = str(fields["ats_type"]).strip().lower() if fields["ats_type"] else "unsupported"
+        if at not in ("greenhouse", "lever", "unsupported"):
+            raise ValueError("ats_type must be one of: greenhouse, lever, unsupported")
+        updates["ats_type"] = at
+    if "last_checked" in fields:
+        updates["last_checked"] = fields["last_checked"]
+
+    if not updates:
+        return get_company(company_id)
+
+    set_sql = ", ".join(f"{col} = ?" for col in updates)
+    params = list(updates.values()) + [company_id]
+    conn = get_connection()
+    try:
+        cur = conn.execute(f"UPDATE companies SET {set_sql} WHERE id = ?", params)
+        conn.commit()
+        if cur.rowcount == 0:
+            return None
+    finally:
+        conn.close()
+    return get_company(company_id)
+
+
+def delete_company(company_id):
+    """Delete a company. Orphans historical jobs (company_id -> NULL, keeps rows).
+
+    Returns True if deleted, False if not found.
+    """
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE jobs SET company_id = NULL WHERE company_id = ?", (company_id,))
+        cur = conn.execute("DELETE FROM companies WHERE id = ?", (company_id,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()

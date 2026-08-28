@@ -15,6 +15,7 @@ import db.queries as queries
 from config import STATIC_DIR, UPLOADS_DIR
 from db.connection import get_connection
 from modules import cv_parser
+from modules import discovery as discovery_module
 
 app = FastAPI(title="Hunter")
 
@@ -134,6 +135,84 @@ def delete_profile(profile_id: int) -> dict:
     deleted = queries.delete_profile(profile_id)
     if not deleted:
         raise HTTPException(404, f"no profile with id {profile_id}")
+    return {"ok": True}
+
+
+# --- companies (Phase 4: Company List & ATS Detection) ------------------------
+
+
+@app.get("/api/companies")
+def list_companies() -> list[dict]:
+    """List all tracked companies."""
+    return queries.list_companies()
+
+
+@app.post("/api/companies")
+def create_company(payload: dict = Body(...)) -> dict:
+    """Add a company (name + careers URL). ATS type is auto-detected."""
+    name = payload.get("name")
+    careers_url = payload.get("careers_url") or payload.get("careersUrl") or payload.get("url")
+    if not name or not str(name).strip():
+        raise HTTPException(400, "company name is required")
+    if not careers_url or not str(careers_url).strip():
+        raise HTTPException(400, "careers URL is required")
+    ats_type = discovery_module.detect_ats_type(str(careers_url).strip())
+    try:
+        return queries.create_company(name, careers_url, ats_type)
+    except ValueError as exc:
+        msg = str(exc)
+        if "already exists" in msg:
+            raise HTTPException(409, msg) from None
+        raise HTTPException(400, msg) from None
+
+
+@app.put("/api/companies/{company_id}")
+def update_company(company_id: int, payload: dict = Body(...)) -> dict:
+    """Edit a company (rename / fix URL, re-detect ATS)."""
+    if not payload:
+        raise HTTPException(400, "empty patch — send at least one field")
+    # Whitelist and re-detect ats_type when careers_url changes.
+    allowed = {"name", "careers_url", "careersUrl", "url"}
+    unknown = set(payload) - allowed
+    # Also allow ats_type if caller explicitly sends it (tests), but normally we compute.
+    if unknown and not unknown.issubset({"ats_type"}):
+        # Filter to known keys for error reporting
+        bad = unknown - {"ats_type"}
+        if bad:
+            raise HTTPException(400, f"not editable: {', '.join(sorted(bad))}")
+    updates: dict = {}
+    if "name" in payload:
+        updates["name"] = payload["name"]
+    # Accept careers_url alias variants
+    url_val = None
+    for key in ("careers_url", "careersUrl", "url"):
+        if key in payload:
+            url_val = payload[key]
+            break
+    if url_val is not None:
+        updates["careers_url"] = url_val
+        updates["ats_type"] = discovery_module.detect_ats_type(str(url_val).strip())
+    if "ats_type" in payload and "careers_url" not in updates and "careersUrl" not in payload and "url" not in payload:
+        # Allow explicit ats_type override (rare, but keep queries logic consistent)
+        updates["ats_type"] = payload["ats_type"]
+    try:
+        company = queries.update_company(company_id, **updates)
+    except ValueError as exc:
+        msg = str(exc)
+        if "already exists" in msg:
+            raise HTTPException(409, msg) from None
+        raise HTTPException(400, msg) from None
+    if company is None:
+        raise HTTPException(404, f"no company with id {company_id}")
+    return company
+
+
+@app.delete("/api/companies/{company_id}")
+def delete_company(company_id: int) -> dict:
+    """Remove a company (jobs orphaned, kept)."""
+    deleted = queries.delete_company(company_id)
+    if not deleted:
+        raise HTTPException(404, f"no company with id {company_id}")
     return {"ok": True}
 
 

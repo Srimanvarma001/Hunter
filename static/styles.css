@@ -369,3 +369,81 @@ button.primary:disabled {
   display: block;
   margin-bottom: 10px;
 }
+
+/* --- companies (Phase 4) --------------------------------------------------- */
+
+#companies-modal-body input {
+  width: 100%;
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid #d0d0d0;
+  border-radius: 6px;
+}
+
+.companies-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.company-card .company-url {
+  margin: 6px 0;
+  line-height: 1.4;
+}
+
+.company-card .profile-meta {
+  margin: 4px 0 0;
+}
+
+.company-card.editing .field {
+  display: block;
+  margin-bottom: 10px;
+}
+
+.field-hint {
+  margin: 8px 0 0;
+  line-height: 1.4;
+}
+
+.ats-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  text-transform: lowercase;
+  vertical-align: middle;
+}
+
+.ats-greenhouse {
+  background: #e6f4ea;
+  color: #1e7a34;
+  border-color: #a3d9b1;
+}
+
+.ats-lever {
+  background: #e8f0fe;
+  color: #1a56db;
+  border-color: #a8c0f0;
+}
+
+.ats-unsupported {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f5d48a;
+}
+
+.ats-hint {
+  margin: 8px 0 0;
+  line-height: 1.4;
+}
+
+.ats-hint code {
+  font-size: 0.8rem;
+  background: #fff;
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid #ffe0a3;
+}

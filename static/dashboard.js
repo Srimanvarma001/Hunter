@@ -750,6 +750,242 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
+// --- companies (Phase 4) ---------------------------------------------------
+
+const companiesModal = document.getElementById("companies-modal");
+const companiesModalBody = document.getElementById("companies-modal-body");
+const btnCompanies = document.getElementById("btn-companies");
+let companies = [];
+
+async function fetchCompanies() {
+  const res = await fetch("/api/companies");
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(apiErrorMessage(body, res.status));
+  }
+  companies = await res.json();
+  return companies;
+}
+
+function openCompaniesModal() {
+  companiesModal.classList.remove("hidden");
+  renderCompaniesModal();
+}
+
+function closeCompaniesModal() {
+  companiesModal.classList.add("hidden");
+}
+
+function atsBadgeClass(ats) {
+  if (ats === "greenhouse") return "ats-greenhouse";
+  if (ats === "lever") return "ats-lever";
+  return "ats-unsupported";
+}
+
+function atsHint(url, ats) {
+  if (ats === "unsupported") {
+    return 'Paste a Greenhouse (<code>boards.greenhouse.io/…</code> or <code>boards.eu.greenhouse.io/…</code>) or Lever (<code>jobs.lever.co/…</code>) URL — other ATS boards aren\u2019t readable in v1. You pasted: ' + escapeHtml(url || "—");
+  }
+  return "";
+}
+
+async function renderCompaniesModal() {
+  companiesModalBody.innerHTML = "";
+  const addCard = companiesAddForm();
+  companiesModalBody.appendChild(addCard);
+
+  const listTitle = el("h3", "cv-block-title", `Tracked companies (${companies.length})`);
+  companiesModalBody.appendChild(listTitle);
+
+  if (companies.length === 0) {
+    companiesModalBody.appendChild(el("p", "placeholder", "No companies yet — add one above."));
+    return;
+  }
+
+  const list = el("div", "companies-list");
+  for (const c of companies) {
+    list.appendChild(companyRow(c));
+  }
+  companiesModalBody.appendChild(list);
+}
+
+function companiesAddForm() {
+  const box = el("div", "cv-upload");
+  box.appendChild(el("h3", null, "Add company"));
+  const nameInput = document.createElement("input");
+  nameInput.placeholder = "Name e.g. Acme Corp";
+  nameInput.id = "company-new-name";
+  const urlInput = document.createElement("input");
+  urlInput.placeholder = "Careers URL e.g. https://boards.greenhouse.io/acme or https://jobs.lever.co/acme";
+  urlInput.id = "company-new-url";
+  urlInput.type = "url";
+
+  box.appendChild(field("Name *", nameInput));
+  box.appendChild(field("Careers URL *", urlInput));
+
+  const hint = el("p", "field-hint placeholder", "Paste a Greenhouse or Lever board URL. Other sites will show as unsupported — see hint below the list.");
+  hint.style.fontSize = "0.8rem";
+  box.appendChild(hint);
+
+  const createBtn = el("button", "primary", "Add company");
+  createBtn.type = "button";
+  createBtn.addEventListener("click", async () => {
+    const name = nameInput.value.trim();
+    const url = urlInput.value.trim();
+    if (!name) {
+      setStatus("Company name is required", true);
+      return;
+    }
+    if (!url) {
+      setStatus("Careers URL is required", true);
+      return;
+    }
+    createBtn.disabled = true;
+    createBtn.textContent = "Adding…";
+    try {
+      const res = await fetch("/api/companies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, careers_url: url }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      setStatus(`Company "${body.name}" added — ${body.ats_type}`);
+      await fetchCompanies();
+      await renderCompaniesModal();
+    } catch (err) {
+      setStatus(`Add failed: ${err.message}`, true);
+    } finally {
+      createBtn.disabled = false;
+      createBtn.textContent = "Add company";
+    }
+  });
+  box.appendChild(createBtn);
+  return box;
+}
+
+function companyRow(c) {
+  const card = el("div", "group-card company-card");
+  card.dataset.companyId = c.id;
+
+  const head = el("div", "group-head");
+  const titleWrap = el("div", null, null);
+  titleWrap.appendChild(el("span", "group-title", c.name));
+  const badge = el("span", "ats-badge " + atsBadgeClass(c.ats_type), c.ats_type || "unsupported");
+  badge.title = c.ats_type === "unsupported" ? "Unsupported ATS — paste a Greenhouse or Lever URL" : c.ats_type;
+  titleWrap.appendChild(badge);
+  head.appendChild(titleWrap);
+
+  const actions = el("div", "profile-actions");
+  const editBtn = el("button", null, "Edit");
+  editBtn.type = "button";
+  const delBtn = el("button", "remove-btn", "Delete");
+  delBtn.type = "button";
+  delBtn.textContent = "Delete";
+  delBtn.style.width = "auto";
+  delBtn.style.padding = "4px 10px";
+  actions.append(editBtn, delBtn);
+  head.appendChild(actions);
+  card.appendChild(head);
+
+  const urlLine = el("p", "company-url", null);
+  urlLine.innerHTML = `<strong>URL:</strong> <a href="${escapeHtml(c.careers_url)}" target="_blank" rel="noopener">${escapeHtml(c.careers_url)}</a>`;
+  urlLine.style.wordBreak = "break-all";
+  urlLine.style.fontSize = "0.85rem";
+  card.appendChild(urlLine);
+
+  if (c.ats_type === "unsupported") {
+    const hint = el("p", "ats-hint", null);
+    hint.innerHTML = atsHint(c.careers_url, c.ats_type);
+    hint.style.fontSize = "0.8rem";
+    hint.style.color = "#b26a00";
+    hint.style.background = "#fff8e1";
+    hint.style.padding = "6px 8px";
+    hint.style.borderRadius = "6px";
+    hint.style.border = "1px solid #ffe0a3";
+    card.appendChild(hint);
+  }
+
+  const meta = el("p", "profile-meta placeholder", `Created ${displayValue(c.created_at)}${c.last_checked ? " · Last checked " + displayValue(c.last_checked) : ""}`);
+  meta.style.fontSize = "0.8rem";
+  card.appendChild(meta);
+
+  editBtn.addEventListener("click", () => {
+    card.replaceWith(companyEditRow(c));
+  });
+
+  delBtn.addEventListener("click", async () => {
+    if (!confirm(`Delete company "${c.name}"? Its historical jobs will stay in the tracker (orphaned).`)) return;
+    try {
+      const res = await fetch(`/api/companies/${c.id}`, { method: "DELETE" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      setStatus(`Company "${c.name}" deleted`);
+      await fetchCompanies();
+      await renderCompaniesModal();
+    } catch (err) {
+      setStatus(`Delete failed: ${err.message}`, true);
+    }
+  });
+
+  return card;
+}
+
+function companyEditRow(c) {
+  const card = el("div", "group-card company-card editing");
+  const nameInput = document.createElement("input");
+  nameInput.value = c.name || "";
+  const urlInput = document.createElement("input");
+  urlInput.value = c.careers_url || "";
+  urlInput.type = "url";
+
+  card.appendChild(field("Name *", nameInput));
+  card.appendChild(field("Careers URL *", urlInput));
+
+  const row = el("div", "profile-actions");
+  const saveBtn = el("button", "primary", "Save");
+  saveBtn.type = "button";
+  const cancelBtn = el("button", null, "Cancel");
+  cancelBtn.type = "button";
+  row.append(saveBtn, cancelBtn);
+  card.appendChild(row);
+
+  cancelBtn.addEventListener("click", () => {
+    card.replaceWith(companyRow(c));
+  });
+
+  saveBtn.addEventListener("click", async () => {
+    const name = nameInput.value.trim();
+    const url = urlInput.value.trim();
+    if (!name) {
+      setStatus("Company name is required", true);
+      return;
+    }
+    if (!url) {
+      setStatus("Careers URL is required", true);
+      return;
+    }
+    saveBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/companies/${c.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, careers_url: url }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      setStatus(`Company "${body.name}" updated — ${body.ats_type}`);
+      await fetchCompanies();
+      await renderCompaniesModal();
+    } catch (err) {
+      setStatus(`Update failed: ${err.message}`, true);
+      saveBtn.disabled = false;
+    }
+  });
+
+  return card;
+}
+
 // --- boot ------------------------------------------------------------------
 
 btnCv.addEventListener("click", async () => {
@@ -772,6 +1008,19 @@ btnProfiles.addEventListener("click", async () => {
 profilesModal.querySelector(".modal-close").addEventListener("click", closeProfilesModal);
 profilesModal.addEventListener("click", (event) => {
   if (event.target === profilesModal) closeProfilesModal();
+});
+
+btnCompanies.addEventListener("click", async () => {
+  try {
+    await fetchCompanies();
+    openCompaniesModal();
+  } catch (err) {
+    setStatus(`Could not load companies: ${err.message}`, true);
+  }
+});
+companiesModal.querySelector(".modal-close").addEventListener("click", closeCompaniesModal);
+companiesModal.addEventListener("click", (event) => {
+  if (event.target === companiesModal) closeCompaniesModal();
 });
 
 fetchJobs();

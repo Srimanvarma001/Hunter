@@ -12,7 +12,7 @@
     <div class="topbar-actions">
       <button id="btn-cv">Upload CV</button>
       <button id="btn-profiles">Profiles</button>
-      <button id="btn-companies" disabled title="Phase 4">Companies</button>
+      <button id="btn-companies">Companies</button>
       <button id="btn-refresh" disabled title="Phase 5">Refresh Jobs</button>
     </div>
     <span id="status-line" class="status-line"></span>
@@ -50,6 +50,17 @@
         <button class="modal-close" data-close="profiles-modal" aria-label="Close">×</button>
       </div>
       <div class="modal-body" id="profiles-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Companies modal (Phase 4) -->
+  <div id="companies-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="companies-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="companies-modal-title">Companies</h2>
+        <button class="modal-close" data-close="companies-modal" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body" id="companies-modal-body"></div>
     </div>
   </div>
 
