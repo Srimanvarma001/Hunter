@@ -3,16 +3,18 @@
 Routes validate input and orchestrate; all SQL lives in db/queries.py.
 """
 
+from datetime import datetime
 from pathlib import Path
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import db.init_db as init_db_module
 import db.queries as queries
-from config import STATIC_DIR
+from config import STATIC_DIR, UPLOADS_DIR
 from db.connection import get_connection
+from modules import cv_parser
 
 app = FastAPI(title="Hunter")
 
@@ -45,6 +47,51 @@ def health() -> dict:
         return {"ok": ok, "db": "ok" if ok else "missing tables"}
     except Exception:
         return {"ok": False, "db": "error"}
+
+
+# --- CV (Phase 2: upload & parsing) -----------------------------------------
+
+
+@app.get("/api/cv")
+def get_cv() -> dict:
+    """Get parsed CV data (or {"cv": null} if none uploaded yet)."""
+    return {"cv": queries.get_cv()}
+
+
+@app.post("/api/cv/upload")
+async def upload_cv(file: UploadFile = File(...)) -> dict:
+    """Save the upload to uploads/, extract text, parse via Claude, upsert."""
+    filename = Path(file.filename or "").name
+    suffix = Path(filename).suffix.lower()
+    if suffix not in (".pdf", ".docx"):
+        raise HTTPException(400, "unsupported file type — upload a .pdf or .docx")
+
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    stamped = f"cv_{datetime.now().strftime('%Y-%m-%d_%H%M%S')}{suffix}"
+    dest = UPLOADS_DIR / stamped
+    dest.write_bytes(await file.read())
+
+    try:
+        text = cv_parser.extract_text(dest)
+    except cv_parser.CVParseError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+    try:
+        cv = cv_parser.parse_with_claude(text)
+    except cv_parser.CVParseError as exc:
+        raise HTTPException(500, str(exc)) from None
+
+    cv["raw_file_path"] = str(dest)
+    return {"cv": queries.upsert_cv(cv)}
+
+
+@app.put("/api/cv")
+def save_cv(payload: dict = Body(...)) -> dict:
+    """Save manual corrections to the parsed CV (preserves raw_file_path)."""
+    existing = queries.get_cv() or {}
+    data = dict(payload)
+    data.setdefault("raw_file_path", existing.get("raw_file_path"))
+    return {"cv": queries.upsert_cv(data)}
 
 
 # --- jobs (Phase 1: editable tracker) ----------------------------------------

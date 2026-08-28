@@ -50,6 +50,16 @@ function displayValue(value) {
   return value === null || value === undefined ? "" : String(value);
 }
 
+function apiErrorMessage(body, status) {
+  // FastAPI raises HTTPException with {"detail": ...}; other routes use
+  // {"error": ...}. Read whichever is present.
+  if (body && typeof body === "object") {
+    if (body.error) return body.error;
+    if (body.detail) return String(body.detail);
+  }
+  return String(status);
+}
+
 // --- API -------------------------------------------------------------------
 
 async function fetchJobs() {
@@ -86,7 +96,7 @@ async function patchNow(job, field, value) {
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `${res.status}`);
+      throw new Error(apiErrorMessage(body, res.status));
     }
     const updated = await res.json();
     // The server may have derived fields (applied, date_applied) from a
@@ -253,6 +263,285 @@ function appliedCell(td, job) {
   return td;
 }
 
+// --- CV upload & editing (Phase 2) -----------------------------------------
+
+const cvModal = document.getElementById("cv-modal");
+const cvModalBody = document.getElementById("cv-modal-body");
+const btnCv = document.getElementById("btn-cv");
+let cv = null;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function field(labelText, input) {
+  const wrap = el("label", "field");
+  wrap.appendChild(el("span", "field-label", labelText));
+  wrap.appendChild(input);
+  return wrap;
+}
+
+function fieldInput(name, value) {
+  const input = document.createElement("input");
+  input.id = `cv-${name}`;
+  input.value = value || "";
+  return input;
+}
+
+function textInput(name, value) {
+  const input = document.createElement("input");
+  input.dataset.k = name;
+  input.value = value || "";
+  return input;
+}
+
+async function loadCv() {
+  try {
+    const res = await fetch("/api/cv");
+    if (!res.ok) throw new Error(`GET /api/cv → ${res.status}`);
+    const body = await res.json();
+    cv = body.cv || null;
+  } catch (err) {
+    cv = null;
+  }
+  return cv;
+}
+
+function openCvModal() {
+  cvModal.classList.remove("hidden");
+  renderCvModal();
+}
+
+function closeCvModal() {
+  cvModal.classList.add("hidden");
+}
+
+function renderCvModal() {
+  cvModalBody.innerHTML = "";
+  cvModalBody.appendChild(uploadSection());
+  if (cv) cvModalBody.appendChild(editorSection(cv));
+}
+
+// Upload area: always visible at the top of the modal.
+function uploadSection() {
+  const box = el("div", "cv-upload");
+  const fileLabel = field("CV file (.pdf or .docx)", document.createElement("input"));
+  fileLabel.querySelector("input").type = "file";
+  fileLabel.querySelector("input").accept = ".pdf,.docx";
+
+  const uploadBtn = el("button", "primary", "Upload & Parse");
+  uploadBtn.type = "button";
+  uploadBtn.addEventListener("click", async () => {
+    const input = fileLabel.querySelector("input");
+    const file = input.files && input.files[0];
+    if (!file) {
+      setStatus("Choose a file first", true);
+      return;
+    }
+    uploadBtn.disabled = true;
+    uploadBtn.textContent = "Parsing…";
+    try {
+      const data = new FormData();
+      data.append("file", file);
+      const res = await fetch("/api/cv/upload", { method: "POST", body: data });
+      const body = await res.json();
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      cv = body.cv;
+      setStatus(`Parsed CV for ${cv.full_name || "unknown"}`);
+      renderCvModal();
+    } catch (err) {
+      setStatus(`Upload failed: ${err.message}`, true);
+      uploadBtn.disabled = false;
+      uploadBtn.textContent = "Upload & Parse";
+    }
+  });
+
+  box.append(fileLabel, uploadBtn);
+  return box;
+}
+
+// Editable review form for the parsed CV.
+function editorSection(c) {
+  const form = el("div", "cv-editor");
+
+  const identity = [
+    ["full_name", c.full_name, "Full name"],
+    ["email", c.email, "Email"],
+    ["phone", c.phone, "Phone"],
+    ["linkedin_url", c.linkedin_url, "LinkedIn URL"],
+  ];
+  for (const [name, value, label] of identity) {
+    form.appendChild(field(label, fieldInput(name, value)));
+  }
+
+  const skills = stringListEditor("list-editor", "skill-row", "Add skill", c.skills || []);
+  skills.classList.add("cv-block");
+  form.appendChild(el("h3", "cv-block-title", "Skills"));
+  form.appendChild(skills);
+
+  form.appendChild(el("h3", "cv-block-title", "Experience"));
+  form.appendChild(experienceEditor(c.experience || []));
+
+  form.appendChild(el("h3", "cv-block-title", "Education"));
+  form.appendChild(educationEditor(c.education || []));
+
+  const saveBtn = el("button", "primary", "Save");
+  saveBtn.type = "button";
+  saveBtn.addEventListener("click", async () => {
+    saveBtn.disabled = true;
+    try {
+      const res = await fetch("/api/cv", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(collectCv()),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      cv = body.cv;
+      setStatus("CV saved");
+      renderCvModal();
+    } catch (err) {
+      setStatus(`Save failed: ${err.message}`, true);
+      saveBtn.disabled = false;
+    }
+  });
+  form.appendChild(saveBtn);
+  return form;
+}
+
+// List-of-strings editor: inputs with remove buttons + an "add" button.
+function stringListEditor(containerClass, rowClass, addLabel, items) {
+  const wrap = el("div", containerClass);
+  const list = el("div", "list-rows");
+
+  const addRow = (value) => {
+    const row = el("div", rowClass);
+    const input = document.createElement("input");
+    input.value = value || "";
+    const remove = el("button", "remove-btn", "×");
+    remove.type = "button";
+    remove.addEventListener("click", () => row.remove());
+    row.append(input, remove);
+    list.appendChild(row);
+  };
+
+  (items || []).forEach(addRow);
+  const addBtn = el("button", "add-btn", addLabel);
+  addBtn.type = "button";
+  addBtn.addEventListener("click", () => addRow(""));
+  wrap.append(list, addBtn);
+  return wrap;
+}
+
+function experienceEditor(items) {
+  const wrap = el("div", "experience-editor");
+  const list = el("div", "list-rows");
+
+  const addItem = (item) => {
+    const card = el("div", "experience-item group-card");
+    const head = el("div", "group-head");
+    head.appendChild(el("span", "group-title", "Experience"));
+    const remove = el("button", "remove-btn", "×");
+    remove.type = "button";
+    remove.addEventListener("click", () => card.remove());
+    head.appendChild(remove);
+
+    const title = field("Title", textInput("title", item && item.title));
+    const company = field("Company", textInput("company", item && item.company));
+    const dates = field("Dates", textInput("dates", item && item.dates));
+    const bullets = stringListEditor(
+      "bullets",
+      "bullet-row",
+      "Add bullet",
+      (item && item.bullets) || []
+    );
+    bullets.classList.add("cv-block");
+
+    card.append(head, title, company, dates, bullets);
+    list.appendChild(card);
+  };
+
+  (items || []).forEach(addItem);
+  const addBtn = el("button", "add-btn", "Add experience");
+  addBtn.type = "button";
+  addBtn.addEventListener("click", () => addItem({}));
+  wrap.append(list, addBtn);
+  return wrap;
+}
+
+function educationEditor(items) {
+  const wrap = el("div", "education-editor");
+  const list = el("div", "list-rows");
+
+  const addItem = (item) => {
+    const card = el("div", "education-item group-card");
+    const head = el("div", "group-head");
+    head.appendChild(el("span", "group-title", "Education"));
+    const remove = el("button", "remove-btn", "×");
+    remove.type = "button";
+    remove.addEventListener("click", () => card.remove());
+    head.appendChild(remove);
+
+    const degree = field("Degree", textInput("degree", item && item.degree));
+    const school = field("School", textInput("school", item && item.school));
+    const year = field("Year", textInput("year", item && item.year));
+
+    card.append(head, degree, school, year);
+    list.appendChild(card);
+  };
+
+  (items || []).forEach(addItem);
+  const addBtn = el("button", "add-btn", "Add education");
+  addBtn.type = "button";
+  addBtn.addEventListener("click", () => addItem({}));
+  wrap.append(list, addBtn);
+  return wrap;
+}
+
+function collectCv() {
+  const get = (selector) => {
+    const node = cvModalBody.querySelector(selector);
+    return node ? node.value.trim() : "";
+  };
+  const skills = [...cvModalBody.querySelectorAll(".skill-row input")]
+    .map((input) => input.value.trim())
+    .filter(Boolean);
+  const experience = [...cvModalBody.querySelectorAll(".experience-item")].map((item) => ({
+    title: item.querySelector('[data-k="title"]').value.trim(),
+    company: item.querySelector('[data-k="company"]').value.trim(),
+    dates: item.querySelector('[data-k="dates"]').value.trim(),
+    bullets: [...item.querySelectorAll(".bullet-row input")]
+      .map((input) => input.value.trim())
+      .filter(Boolean),
+  }));
+  const education = [...cvModalBody.querySelectorAll(".education-item")].map((item) => ({
+    degree: item.querySelector('[data-k="degree"]').value.trim(),
+    school: item.querySelector('[data-k="school"]').value.trim(),
+    year: item.querySelector('[data-k="year"]').value.trim(),
+  }));
+  return {
+    full_name: get("#cv-full_name"),
+    email: get("#cv-email"),
+    phone: get("#cv-phone"),
+    linkedin_url: get("#cv-linkedin_url"),
+    skills,
+    experience,
+    education,
+  };
+}
+
 // --- boot ------------------------------------------------------------------
+
+btnCv.addEventListener("click", async () => {
+  await loadCv();
+  openCvModal();
+});
+cvModal.querySelector(".modal-close").addEventListener("click", closeCvModal);
+cvModal.addEventListener("click", (event) => {
+  if (event.target === cvModal) closeCvModal();
+});
 
 fetchJobs();

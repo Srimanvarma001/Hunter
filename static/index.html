@@ -10,7 +10,7 @@
   <header class="topbar">
     <h1>Hunter</h1>
     <div class="topbar-actions">
-      <button id="btn-cv" disabled title="Phase 2">Upload CV</button>
+      <button id="btn-cv">Upload CV</button>
       <button id="btn-profiles" disabled title="Phase 3">Profiles</button>
       <button id="btn-companies" disabled title="Phase 4">Companies</button>
       <button id="btn-refresh" disabled title="Phase 5">Refresh Jobs</button>
@@ -30,6 +30,17 @@
       or insert a row via <code>sqlite3 hunter.db</code> to test editing.
     </p>
   </main>
+
+  <!-- CV upload & edit modal (Phase 2) -->
+  <div id="cv-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cv-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="cv-modal-title">Upload CV</h2>
+        <button class="modal-close" data-close="cv-modal" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body" id="cv-modal-body"></div>
+    </div>
+  </div>
 
   <script src="/static/dashboard.js" defer></script>
 </body>

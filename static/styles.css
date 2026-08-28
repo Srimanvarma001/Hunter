@@ -138,3 +138,176 @@ main {
 .hidden {
   display: none;
 }
+
+.modal.hidden {
+  display: none;
+}
+
+/* --- modal (Phase 2: CV upload) ------------------------------------------- */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 48px 16px;
+  overflow-y: auto;
+  z-index: 50;
+}
+
+.modal-card {
+  background: #ffffff;
+  border-radius: 8px;
+  width: 100%;
+  max-width: 640px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.2);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e2e2e2;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.modal-close {
+  border: none;
+  background: none;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  color: #666;
+}
+
+.modal-body {
+  padding: 18px;
+}
+
+/* --- CV form -------------------------------------------------------------- */
+
+.cv-upload {
+  border: 1px dashed #c5c5c5;
+  border-radius: 8px;
+  padding: 14px;
+  background: #fafafa;
+  margin-bottom: 18px;
+}
+
+.cv-editor .field {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.field-label {
+  display: block;
+  font-size: 0.8rem;
+  color: #555;
+  margin-bottom: 4px;
+}
+
+.cv-editor input,
+.cv-upload input {
+  width: 100%;
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid #d0d0d0;
+  border-radius: 6px;
+}
+
+.cv-block-title {
+  margin: 18px 0 8px;
+  font-size: 0.95rem;
+  border-bottom: 1px solid #eee;
+  padding-bottom: 4px;
+}
+
+.list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.skill-row,
+.bullet-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.skill-row input,
+.bullet-row input {
+  flex: 1;
+}
+
+.group-card {
+  border: 1px solid #e2e2e2;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.group-title {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.cv-block {
+  margin: 10px 0;
+}
+
+.remove-btn {
+  border: 1px solid #e2e2e2;
+  background: #fff;
+  color: #b00020;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  cursor: pointer;
+  line-height: 1;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.add-btn {
+  margin-top: 8px;
+  padding: 5px 10px;
+  font-size: 0.8rem;
+  border: 1px dashed #9db4e8;
+  border-radius: 6px;
+  background: #f0f4ff;
+  cursor: pointer;
+}
+
+button.primary {
+  padding: 8px 16px;
+  font-size: 0.9rem;
+  border: 1px solid #2f5fd0;
+  border-radius: 6px;
+  background: #2f5fd0;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+button.primary:hover:not(:disabled) {
+  background: #274fa8;
+}
+
+button.primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

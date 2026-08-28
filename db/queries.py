@@ -4,6 +4,7 @@ Every function takes/returns plain dicts (sqlite3.Row converted), so callers
 never touch raw tuples. No side effects beyond the DB.
 """
 
+import json
 import sqlite3
 from datetime import datetime
 
@@ -131,3 +132,87 @@ def update_job(job_id, **fields):
     finally:
         conn.close()
     return get_job(job_id)
+
+
+# --- cv_data (Phase 2: CV upload & parsing) ---------------------------------
+# JSON-array columns (skills / experience / education) are decoded to Python
+# lists when read and re-encoded when written — callers only ever see lists.
+
+
+def _json_decode(value):
+    """Decode a JSON-as-TEXT column; empty/invalid → []."""
+    if not value:
+        return []
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return []
+
+
+def get_cv():
+    """Return the single cv_data row as a dict (lists decoded), or None if no
+    CV has been uploaded yet."""
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM cv_data ORDER BY id LIMIT 1").fetchone()
+        if not row:
+            return None
+        cv = dict(row)
+        cv["skills"] = _json_decode(cv.get("skills"))
+        cv["experience"] = _json_decode(cv.get("experience"))
+        cv["education"] = _json_decode(cv.get("education"))
+        return cv
+    finally:
+        conn.close()
+
+
+CV_FIELDS = (
+    "full_name",
+    "email",
+    "phone",
+    "linkedin_url",
+    "skills",
+    "experience",
+    "education",
+    "raw_file_path",
+)
+
+
+def upsert_cv(data):
+    """Replace the single cv_data row (id=1) with `data`.
+
+    `data` may omit fields; skills/experience/education are lists and are
+    JSON-serialized here. Returns the stored row via get_cv().
+    """
+    row = {field: data.get(field) for field in CV_FIELDS}
+    for column in ("skills", "experience", "education"):
+        value = row.get(column)
+        row[column] = json.dumps(value, ensure_ascii=False) if value is not None else "[]"
+
+    columns = ", ".join(CV_FIELDS)
+    placeholders = ", ".join("?" for _ in CV_FIELDS)
+    values = [row[field] for field in CV_FIELDS]
+
+    conn = get_connection()
+    try:
+        conn.execute(
+            f"""
+            INSERT INTO cv_data (id, {columns}, updated_at)
+            VALUES (1, {placeholders}, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                full_name    = excluded.full_name,
+                email        = excluded.email,
+                phone        = excluded.phone,
+                linkedin_url = excluded.linkedin_url,
+                skills       = excluded.skills,
+                experience   = excluded.experience,
+                education    = excluded.education,
+                raw_file_path = excluded.raw_file_path,
+                updated_at   = excluded.updated_at
+            """,
+            [*values, _now()],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_cv()

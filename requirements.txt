@@ -1,5 +1,6 @@
 fastapi
 uvicorn[standard]
+python-multipart   # multipart form/file uploads (POST /api/cv/upload)
 python-dotenv
 anthropic          # Claude API (structured parsing, matching, cover letters)
 pdfplumber         # PDF text extraction
