@@ -1,0 +1,20 @@
+# secrets
+.env
+
+# virtualenv
+venv/
+.venv/
+
+# local data
+hunter.db
+*.db-wal
+*.db-shm
+hunter.log
+
+# uploaded originals
+uploads/
+
+# python artifacts
+__pycache__/
+*.pyc
+.pytest_cache/

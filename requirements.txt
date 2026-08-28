@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+anthropic          # Claude API (structured parsing, matching, cover letters)
+pdfplumber         # PDF text extraction
+python-docx        # DOCX text extraction
+beautifulsoup4     # strip HTML from ATS descriptions
+requests           # Greenhouse/Lever feed fetching
+playwright         # apply pipeline browser automation
+pytest             # tests
