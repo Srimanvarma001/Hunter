@@ -9,14 +9,28 @@
 <body>
   <header class="topbar">
     <h1>Hunter</h1>
-    <!-- Phase 1 adds the action buttons (Upload CV, Profiles, Companies, Refresh Jobs) here -->
+    <div class="topbar-actions">
+      <button id="btn-cv" disabled title="Phase 2">Upload CV</button>
+      <button id="btn-profiles" disabled title="Phase 3">Profiles</button>
+      <button id="btn-companies" disabled title="Phase 4">Companies</button>
+      <button id="btn-refresh" disabled title="Phase 5">Refresh Jobs</button>
+    </div>
+    <span id="status-line" class="status-line"></span>
   </header>
 
   <main id="dashboard">
-    <!-- Phase 1 renders the editable jobs table here -->
-    <p class="placeholder">Dashboard shell — nothing to show yet.</p>
+    <table id="jobs-table">
+      <thead>
+        <tr id="jobs-head-row"></tr>
+      </thead>
+      <tbody id="jobs-body"></tbody>
+    </table>
+    <p id="empty-state" class="placeholder hidden">
+      No jobs yet. Add companies and hit "Refresh Jobs" once discovery lands (Phase 5) —
+      or insert a row via <code>sqlite3 hunter.db</code> to test editing.
+    </p>
   </main>
 
-  <!-- Phase 1 loads dashboard.js -->
+  <script src="/static/dashboard.js" defer></script>
 </body>
 </html>
