@@ -533,6 +533,223 @@ function collectCv() {
   };
 }
 
+// --- profiles (Phase 3) ----------------------------------------------------
+
+const profilesModal = document.getElementById("profiles-modal");
+const profilesModalBody = document.getElementById("profiles-modal-body");
+const btnProfiles = document.getElementById("btn-profiles");
+let profiles = [];
+
+async function fetchProfiles() {
+  const res = await fetch("/api/profiles");
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(apiErrorMessage(body, res.status));
+  }
+  profiles = await res.json();
+  return profiles;
+}
+
+function openProfilesModal() {
+  profilesModal.classList.remove("hidden");
+  renderProfilesModal();
+}
+
+function closeProfilesModal() {
+  profilesModal.classList.add("hidden");
+}
+
+async function renderProfilesModal() {
+  profilesModalBody.innerHTML = "";
+  const addCard = profilesAddForm();
+  profilesModalBody.appendChild(addCard);
+
+  const listTitle = el("h3", "cv-block-title", `Saved profiles (${profiles.length})`);
+  profilesModalBody.appendChild(listTitle);
+
+  if (profiles.length === 0) {
+    profilesModalBody.appendChild(el("p", "placeholder", "No profiles yet — add one above."));
+    return;
+  }
+
+  const list = el("div", "profiles-list");
+  for (const p of profiles) {
+    list.appendChild(profileRow(p));
+  }
+  profilesModalBody.appendChild(list);
+}
+
+function profilesAddForm() {
+  const box = el("div", "cv-upload");
+  box.appendChild(el("h3", null, "Add profile"));
+  const nameInput = document.createElement("input");
+  nameInput.placeholder = "Name e.g. Backend Engineer";
+  nameInput.id = "profile-new-name";
+  const kwInput = document.createElement("input");
+  kwInput.placeholder = "Keywords comma-separated e.g. python, sql, fastapi, docker";
+  kwInput.id = "profile-new-keywords";
+  const summaryInput = document.createElement("textarea");
+  summaryInput.placeholder = "Tailored summary for cover letters (optional)";
+  summaryInput.rows = 3;
+  summaryInput.id = "profile-new-summary";
+
+  box.appendChild(field("Name *", nameInput));
+  box.appendChild(field("Target keywords (comma-separated)", kwInput));
+  box.appendChild(field("CV summary", summaryInput));
+
+  const createBtn = el("button", "primary", "Create profile");
+  createBtn.type = "button";
+  createBtn.addEventListener("click", async () => {
+    const name = nameInput.value.trim();
+    if (!name) {
+      setStatus("Profile name is required", true);
+      return;
+    }
+    createBtn.disabled = true;
+    createBtn.textContent = "Creating…";
+    try {
+      const res = await fetch("/api/profiles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          target_keywords: kwInput.value.trim(),
+          cv_summary: summaryInput.value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      setStatus(`Profile "${body.name}" created`);
+      await fetchProfiles();
+      await renderProfilesModal();
+    } catch (err) {
+      setStatus(`Create failed: ${err.message}`, true);
+    } finally {
+      createBtn.disabled = false;
+      createBtn.textContent = "Create profile";
+    }
+  });
+  box.appendChild(createBtn);
+  return box;
+}
+
+function profileRow(p) {
+  const card = el("div", "group-card profile-card");
+  card.dataset.profileId = p.id;
+
+  // View mode elements
+  const head = el("div", "group-head");
+  head.appendChild(el("span", "group-title", p.name));
+  const actions = el("div", "profile-actions");
+  const editBtn = el("button", null, "Edit");
+  editBtn.type = "button";
+  const delBtn = el("button", "remove-btn", "Delete");
+  delBtn.type = "button";
+  delBtn.textContent = "Delete";
+  delBtn.style.width = "auto";
+  delBtn.style.padding = "4px 10px";
+  actions.append(editBtn, delBtn);
+  head.appendChild(actions);
+  card.appendChild(head);
+
+  const kw = el("p", "profile-kw", null);
+  kw.innerHTML = `<strong>Keywords:</strong> ${escapeHtml(p.target_keywords || "—")}`;
+  card.appendChild(kw);
+  if (p.cv_summary) {
+    const sum = el("p", "profile-summary", null);
+    sum.innerHTML = `<strong>Summary:</strong> ${escapeHtml(p.cv_summary)}`;
+    card.appendChild(sum);
+  }
+  const meta = el("p", "profile-meta placeholder", `Created ${displayValue(p.created_at)}`);
+  meta.style.fontSize = "0.8rem";
+  card.appendChild(meta);
+
+  editBtn.addEventListener("click", () => {
+    card.replaceWith(profileEditRow(p));
+  });
+
+  delBtn.addEventListener("click", async () => {
+    if (!confirm(`Delete profile "${p.name}"? Jobs that used it will keep their history (profile_id cleared).`)) return;
+    try {
+      const res = await fetch(`/api/profiles/${p.id}`, { method: "DELETE" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      setStatus(`Profile "${p.name}" deleted`);
+      await fetchProfiles();
+      await renderProfilesModal();
+    } catch (err) {
+      setStatus(`Delete failed: ${err.message}`, true);
+    }
+  });
+
+  return card;
+}
+
+function profileEditRow(p) {
+  const card = el("div", "group-card profile-card editing");
+  const nameInput = document.createElement("input");
+  nameInput.value = p.name || "";
+  const kwInput = document.createElement("input");
+  kwInput.value = p.target_keywords || "";
+  const summaryInput = document.createElement("textarea");
+  summaryInput.value = p.cv_summary || "";
+  summaryInput.rows = 3;
+
+  card.appendChild(field("Name *", nameInput));
+  card.appendChild(field("Target keywords (comma-separated)", kwInput));
+  card.appendChild(field("CV summary", summaryInput));
+
+  const row = el("div", "profile-actions");
+  const saveBtn = el("button", "primary", "Save");
+  saveBtn.type = "button";
+  const cancelBtn = el("button", null, "Cancel");
+  cancelBtn.type = "button";
+  row.append(saveBtn, cancelBtn);
+  card.appendChild(row);
+
+  cancelBtn.addEventListener("click", () => {
+    card.replaceWith(profileRow(p));
+  });
+
+  saveBtn.addEventListener("click", async () => {
+    const name = nameInput.value.trim();
+    if (!name) {
+      setStatus("Profile name is required", true);
+      return;
+    }
+    saveBtn.disabled = true;
+    try {
+      const res = await fetch(`/api/profiles/${p.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          target_keywords: kwInput.value.trim(),
+          cv_summary: summaryInput.value.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      setStatus(`Profile "${body.name}" updated`);
+      await fetchProfiles();
+      await renderProfilesModal();
+    } catch (err) {
+      setStatus(`Update failed: ${err.message}`, true);
+      saveBtn.disabled = false;
+    }
+  });
+
+  return card;
+}
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 // --- boot ------------------------------------------------------------------
 
 btnCv.addEventListener("click", async () => {
@@ -542,6 +759,19 @@ btnCv.addEventListener("click", async () => {
 cvModal.querySelector(".modal-close").addEventListener("click", closeCvModal);
 cvModal.addEventListener("click", (event) => {
   if (event.target === cvModal) closeCvModal();
+});
+
+btnProfiles.addEventListener("click", async () => {
+  try {
+    await fetchProfiles();
+    openProfilesModal();
+  } catch (err) {
+    setStatus(`Could not load profiles: ${err.message}`, true);
+  }
+});
+profilesModal.querySelector(".modal-close").addEventListener("click", closeProfilesModal);
+profilesModal.addEventListener("click", (event) => {
+  if (event.target === profilesModal) closeProfilesModal();
 });
 
 fetchJobs();

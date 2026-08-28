@@ -11,7 +11,7 @@
     <h1>Hunter</h1>
     <div class="topbar-actions">
       <button id="btn-cv">Upload CV</button>
-      <button id="btn-profiles" disabled title="Phase 3">Profiles</button>
+      <button id="btn-profiles">Profiles</button>
       <button id="btn-companies" disabled title="Phase 4">Companies</button>
       <button id="btn-refresh" disabled title="Phase 5">Refresh Jobs</button>
     </div>
@@ -39,6 +39,17 @@
         <button class="modal-close" data-close="cv-modal" aria-label="Close">×</button>
       </div>
       <div class="modal-body" id="cv-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Profiles modal (Phase 3) -->
+  <div id="profiles-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="profiles-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="profiles-modal-title">Role Profiles</h2>
+        <button class="modal-close" data-close="profiles-modal" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body" id="profiles-modal-body"></div>
     </div>
   </div>
 

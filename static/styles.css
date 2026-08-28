@@ -311,3 +311,61 @@ button.primary:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* --- profiles (Phase 3) ---------------------------------------------------- */
+
+#profiles-modal-body input,
+#profiles-modal-body textarea {
+  width: 100%;
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid #d0d0d0;
+  border-radius: 6px;
+}
+
+#profiles-modal-body textarea {
+  resize: vertical;
+}
+
+.profiles-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.profile-card .profile-kw,
+.profile-card .profile-summary {
+  margin: 6px 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.profile-card .profile-meta {
+  margin: 4px 0 0;
+}
+
+.profile-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.profile-actions button {
+  padding: 4px 10px;
+  font-size: 0.85rem;
+  border: 1px solid #d0d0d0;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.profile-actions button:hover:not(:disabled) {
+  background: #f0f4ff;
+  border-color: #9db4e8;
+}
+
+.profile-card.editing .field {
+  display: block;
+  margin-bottom: 10px;
+}

@@ -94,6 +94,49 @@ def save_cv(payload: dict = Body(...)) -> dict:
     return {"cv": queries.upsert_cv(data)}
 
 
+# --- profiles (Phase 3: Role Profiles) ---------------------------------------
+
+@app.get("/api/profiles")
+def list_profiles() -> list[dict]:
+    """List all role profiles."""
+    return queries.list_profiles()
+
+
+@app.post("/api/profiles")
+def create_profile(payload: dict = Body(...)) -> dict:
+    """Create a role profile. Required: name. Optional: target_keywords, cv_summary."""
+    name = payload.get("name")
+    target_keywords = payload.get("target_keywords", "")
+    cv_summary = payload.get("cv_summary", "")
+    try:
+        return queries.create_profile(name, target_keywords, cv_summary)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.put("/api/profiles/{profile_id}")
+def update_profile(profile_id: int, payload: dict = Body(...)) -> dict:
+    """Edit a role profile."""
+    if not payload:
+        raise HTTPException(400, "empty patch — send at least one field")
+    try:
+        profile = queries.update_profile(profile_id, **payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if profile is None:
+        raise HTTPException(404, f"no profile with id {profile_id}")
+    return profile
+
+
+@app.delete("/api/profiles/{profile_id}")
+def delete_profile(profile_id: int) -> dict:
+    """Delete a role profile. Orphans jobs.profile_id."""
+    deleted = queries.delete_profile(profile_id)
+    if not deleted:
+        raise HTTPException(404, f"no profile with id {profile_id}")
+    return {"ok": True}
+
+
 # --- jobs (Phase 1: editable tracker) ----------------------------------------
 
 

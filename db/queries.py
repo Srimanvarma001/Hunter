@@ -216,3 +216,90 @@ def upsert_cv(data):
     finally:
         conn.close()
     return get_cv()
+
+
+# --- profiles (Phase 3: Role Profiles) ---------------------------------------
+
+def list_profiles():
+    """List all profiles ordered by id ascending."""
+    conn = get_connection()
+    try:
+        rows = conn.execute("SELECT * FROM profiles ORDER BY id ASC").fetchall()
+        return _to_dicts(rows)
+    finally:
+        conn.close()
+
+
+def get_profile(profile_id):
+    """Fetch one profile by id, or None."""
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM profiles WHERE id = ?", (profile_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def create_profile(name, target_keywords="", cv_summary=""):
+    """Insert a new profile. Raises ValueError if name is blank. Returns the row."""
+    if not name or not str(name).strip():
+        raise ValueError("profile name is required")
+    conn = get_connection()
+    try:
+        cur = conn.execute(
+            "INSERT INTO profiles (name, target_keywords, cv_summary, created_at) VALUES (?, ?, ?, ?)",
+            (str(name).strip(), target_keywords or "", cv_summary or "", _now()),
+        )
+        conn.commit()
+        profile_id = cur.lastrowid
+    finally:
+        conn.close()
+    return get_profile(profile_id)
+
+
+def update_profile(profile_id, **fields):
+    """Update allowed profile fields. Returns updated row or None if not found.
+
+    Allowed keys: name, target_keywords, cv_summary.
+    Raises ValueError for unknown fields or blank name.
+    """
+    allowed = {"name", "target_keywords", "cv_summary"}
+    unknown = set(fields) - allowed
+    if unknown:
+        raise ValueError(f"not editable: {', '.join(sorted(unknown))}")
+    if "name" in fields and (not fields["name"] or not str(fields["name"]).strip()):
+        raise ValueError("profile name is required")
+    if not fields:
+        return get_profile(profile_id)
+    # Normalize
+    updates = {}
+    for key in ("name", "target_keywords", "cv_summary"):
+        if key in fields:
+            updates[key] = str(fields[key]).strip() if key == "name" else (fields[key] or "")
+    set_sql = ", ".join(f"{col} = ?" for col in updates)
+    params = list(updates.values()) + [profile_id]
+    conn = get_connection()
+    try:
+        cur = conn.execute(f"UPDATE profiles SET {set_sql} WHERE id = ?", params)
+        conn.commit()
+        if cur.rowcount == 0:
+            return None
+    finally:
+        conn.close()
+    return get_profile(profile_id)
+
+
+def delete_profile(profile_id):
+    """Delete a profile. Orphans jobs that referenced it (profile_id -> NULL).
+
+    Returns True if deleted, False if not found.
+    """
+    conn = get_connection()
+    try:
+        # Keep job history — NULL out FK, keep denormalized profile_used as-is.
+        conn.execute("UPDATE jobs SET profile_id = NULL WHERE profile_id = ?", (profile_id,))
+        cur = conn.execute("DELETE FROM profiles WHERE id = ?", (profile_id,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
