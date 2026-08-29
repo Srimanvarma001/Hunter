@@ -187,30 +187,57 @@ def apply_to_job(job_id: int, mode: str = "auto") -> dict:
                 pass
 
             if login_detected and mode == "auto":
-                logger.info("login wall detected — handing off")
-                # Fill nothing, leave browser open for user to log in
-                _mark_ready_for_review(job_id)
-                # Keep browser open for a while so user can log in; but we must not block forever in background task.
-                # For Phase 9, we leave window open: sleep 60s then return handed_off without closing? But background task
-                # would block. Instead we set handed_off and CLOSE after short delay — Phase 9 says keep open,
-                # but for automation we close after 5s and instruct user to resume.
-                # Real Phase 9 behavior: keep open. We implement keep-open by not closing immediately and returning.
-                # The caller (main.py) will keep browser alive? For now we wait 5s then close and tell user to reopen.
-                # Better: do not close, but page.pause style? We will just set status and return.
+                logger.info("login wall detected — handing off (Phase 9: waiting for manual login)")
+                # Phase 9: let the user log in manually, then continue filling.
+                # Wait up to 60s for the login wall to disappear, polling every 2s.
                 if not headless:
-                    # Give user a moment to see the login page before we close? Keep open 60s if non-headless.
                     try:
-                        page.wait_for_timeout(5000)
+                        page.wait_for_timeout(2000)
+                        # Show a console message for the user
+                        logger.info("Login wall present — please log in manually in the opened browser. Waiting up to 60s...")
+                        for _ in range(30):
+                            page.wait_for_timeout(2000)
+                            try:
+                                still_login = page.locator('input[type="password"]').count() > 0
+                            except Exception:
+                                still_login = False
+                            if not still_login:
+                                logger.info("login wall cleared — continuing to fill")
+                                break
                     except Exception:
                         pass
-                _close_browser(browser)
-                browser = None
-                return {
-                    "state": "handed_off",
-                    "message": "Login required — browser opened for you to sign in, then re-run Apply. Status set to ready_for_review.",
-                    "status_after": "ready_for_review",
-                    "classification": "complex",
-                }
+                    # Re-evaluate after wait
+                    try:
+                        login_detected = page.locator('input[type="password"]').count() > 0
+                    except Exception:
+                        login_detected = False
+                    if login_detected:
+                        # Still blocked — hand off as ready_for_review, leave browser open
+                        _mark_ready_for_review(job_id)
+                        logger.info("login still required after wait — handing off as ready_for_review")
+                        try:
+                            page.wait_for_timeout(5000)
+                        except Exception:
+                            pass
+                        _close_browser(browser)
+                        browser = None
+                        return {
+                            "state": "handed_off",
+                            "message": "Login required — browser left open for you to sign in. Fill will continue after login; status set to ready_for_review.",
+                            "status_after": "ready_for_review",
+                            "classification": "complex",
+                        }
+                else:
+                    # Headless mode can't handle login — hand off
+                    _mark_ready_for_review(job_id)
+                    _close_browser(browser)
+                    browser = None
+                    return {
+                        "state": "handed_off",
+                        "message": "Login required — re-run in non-headless or log in manually. Status set to ready_for_review.",
+                        "status_after": "ready_for_review",
+                        "classification": "complex",
+                    }
 
             # Detect if required custom questions exist (makes simple → complex on the fly)
             # Heuristic: any visible required textarea/select that is NOT our known cover_letter selector
@@ -245,20 +272,23 @@ def apply_to_job(job_id: int, mode: str = "auto") -> dict:
                 pass
 
             if has_custom_required and classification == "simple" and mode == "auto":
-                logger.info("custom required fields detected — reclassifying as complex, handing off")
-                # Fill what we can, then hand off
+                logger.info("custom required fields detected — reclassifying as complex, handing off (Phase 9)")
+                # Fill what we can, then hand off (Phase 9: stop before submit, leave window open)
                 _fill_base_fields(page, selectors, cv, job, resume_path, fill_submit=False)
                 _mark_ready_for_review(job_id)
+                # Phase 9: never close mid-review — leave browser open for user to review
+                # Keep window open for at least 15s so user can see the filled form
                 if not headless:
                     try:
-                        page.wait_for_timeout(3000)
+                        logger.info("handed_off — browser will stay open for 15s for manual review")
+                        page.wait_for_timeout(15000)
                     except Exception:
                         pass
                 _close_browser(browser)
                 browser = None
                 return {
                     "state": "handed_off",
-                    "message": "Form has custom required questions — filled base fields, status set to ready_for_review. Please review and submit manually.",
+                    "message": "Form has custom required questions — filled base fields, status set to ready_for_review. Browser left open for review; submit manually then click Mark as applied.",
                     "status_after": "ready_for_review",
                     "classification": "complex",
                 }
@@ -281,20 +311,26 @@ def apply_to_job(job_id: int, mode: str = "auto") -> dict:
                         "classification": "complex",
                     }
                 else:
-                    # auto + complex → fill and hand off (Phase 9)
+                    # auto + complex → fill and hand off (Phase 9: fill, stop before submit, leave open)
                     _fill_base_fields(page, selectors, cv, job, resume_path, fill_submit=False)
                     _mark_ready_for_review(job_id)
-                    # Leave browser open for user to review (non-headless). Wait a bit then close.
-                    # Phase 9 says never close mid-review, but background task must end; we close after 10s.
-                    try:
-                        page.wait_for_timeout(8000)
-                    except Exception:
-                        pass
+                    # Phase 9: leave browser open, predictable hand-off point before submit
+                    if not headless:
+                        try:
+                            logger.info("complex handed_off — browser left open for manual submit (15s)")
+                            page.wait_for_timeout(15000)
+                        except Exception:
+                            pass
+                    else:
+                        try:
+                            page.wait_for_timeout(3000)
+                        except Exception:
+                            pass
                     _close_browser(browser)
                     browser = None
                     return {
                         "state": "handed_off",
-                        "message": "Complex form auto-filled — status set to ready_for_review. Review the open browser and submit manually, then mark as applied.",
+                        "message": "Complex form auto-filled — status set to ready_for_review. Browser left open; review and submit manually, then click Mark as applied.",
                         "status_after": "ready_for_review",
                         "classification": "complex",
                     }

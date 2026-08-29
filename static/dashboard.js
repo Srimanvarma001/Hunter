@@ -386,6 +386,42 @@ function actionsCell(job) {
   });
   td.appendChild(applyBtn);
 
+  // Phase 9: when handed off (ready_for_review), show "Mark as applied" for manual submit
+  if (job.status === "ready_for_review") {
+    const markBtn = document.createElement("button");
+    markBtn.textContent = "Mark as applied";
+    markBtn.title = "You submitted manually — mark the tracker as applied";
+    markBtn.className = "action-btn mark-btn";
+    markBtn.style.marginLeft = "6px";
+    markBtn.style.background = "#e6f4ea";
+    markBtn.style.borderColor = "#a3d9b1";
+    markBtn.style.color = "#1e7a34";
+    markBtn.addEventListener("click", async () => {
+      if (!confirm(`Mark "${job.role} at ${job.company}" as applied?`)) return;
+      markBtn.disabled = true;
+      markBtn.textContent = "Marking…";
+      try {
+        const res = await fetch(`/api/jobs/${job.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "applied" }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+        Object.assign(job, body);
+        setStatus(`Job ${job.id} marked as applied`);
+        rerenderRow(job);
+        // also refresh full table to ensure filters/sort correct
+        await fetchJobs();
+      } catch (err) {
+        setStatus(`Mark failed: ${err.message}`, true);
+        markBtn.disabled = false;
+        markBtn.textContent = "Mark as applied";
+      }
+    });
+    td.appendChild(markBtn);
+  }
+
   // Per-job apply progress line (Phase 8)
   if (job._applyState) {
     const prog = document.createElement("div");
