@@ -64,7 +64,7 @@ function apiErrorMessage(body, status) {
 
 async function fetchJobs() {
   try {
-    const res = await fetch("/api/jobs");
+    const res = await fetch("/api/jobs?sort=match_percent:desc");
     if (!res.ok) throw new Error(`GET /api/jobs → ${res.status}`);
     jobs = await res.json();
     renderTable();
@@ -143,6 +143,14 @@ function rerenderRow(job) {
   if (tr) tr.replaceWith(renderRow(job));
 }
 
+function matchClass(value) {
+  const n = value === null || value === undefined || value === "" ? null : Number(value);
+  if (n === null || Number.isNaN(n)) return "match-none";
+  if (n >= 70) return "match-high";
+  if (n >= 50) return "match-mid";
+  return "match-low";
+}
+
 function renderCell(job, col) {
   const td = document.createElement("td");
   switch (col.type) {
@@ -155,8 +163,108 @@ function renderCell(job, col) {
       td.className = "readonly";
       return td;
     default:
+      if (col.key === "match_percent") return matchPercentCell(td, job, col);
       return editableCell(td, job, col);
   }
+}
+
+function matchPercentCell(td, job, col) {
+  td.className = "editable match-cell " + matchClass(job[col.key]);
+  const val = displayValue(job[col.key]);
+  td.textContent = val === "" ? "—" : val + "%";
+  if (job.match_reasoning) {
+    td.title = job.match_reasoning;
+    td.classList.add("has-reasoning");
+  }
+  td.tabIndex = 0;
+
+  td.addEventListener("click", () => {
+    if (td.querySelector("input")) return;
+    // If reasoning exists, toggle expand under the row; otherwise allow edit
+    if (job.match_reasoning) {
+      toggleReasoningRow(job);
+      return;
+    }
+    // Fall through to inline edit for unscored/empty reasoning
+    startNumberEdit(td, job, col);
+  });
+  // Also allow direct edit via double-click even when reasoning exists
+  td.addEventListener("dblclick", (e) => {
+    e.stopPropagation();
+    if (td.querySelector("input")) return;
+    // Close any open reasoning
+    closeReasoningRow(job);
+    startNumberEdit(td, job, col);
+  });
+  return td;
+}
+
+function startNumberEdit(td, job, col) {
+  if (td.querySelector("input, textarea")) return;
+  const original = displayValue(job[col.key]);
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = 0;
+  input.max = 100;
+  input.value = original;
+  td.textContent = "";
+  td.appendChild(input);
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  let finished = false;
+  const commit = () => {
+    if (finished) return;
+    finished = true;
+    const raw = input.value;
+    const value = raw === "" ? null : Number(raw);
+    const changed = displayValue(value) !== original;
+    td.textContent = displayValue(value) === "" ? "—" : displayValue(value) + "%";
+    td.className = "editable match-cell " + matchClass(value);
+    if (job.match_reasoning) { td.title = job.match_reasoning; td.classList.add("has-reasoning"); }
+    if (changed) {
+      job[col.key] = value;
+      queuePatch(job, col.key, value);
+    }
+  };
+  const cancel = () => {
+    if (finished) return;
+    finished = true;
+    td.textContent = original === "" ? "—" : original + "%";
+    td.className = "editable match-cell " + matchClass(job[col.key]);
+    if (job.match_reasoning) { td.title = job.match_reasoning; td.classList.add("has-reasoning"); }
+  };
+  input.addEventListener("blur", commit);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.preventDefault(); cancel(); }
+    else if (event.key === "Enter") { event.preventDefault(); input.blur(); }
+  });
+}
+
+function toggleReasoningRow(job) {
+  const existing = document.querySelector(`tr.reasoning-row[data-job-id="${job.id}"]`);
+  if (existing) { existing.remove(); return; }
+  closeAllReasoningRows();
+  const tr = document.querySelector(`tr[data-job-id="${job.id}"]`);
+  if (!tr) return;
+  const detail = document.createElement("tr");
+  detail.className = "reasoning-row";
+  detail.dataset.jobId = job.id;
+  const td = document.createElement("td");
+  td.colSpan = COLUMNS.length;
+  td.className = "reasoning-cell";
+  const badge = job.profile_used ? ` · Profile: ${escapeHtml(job.profile_used)}` : "";
+  const score = job.match_percent !== null && job.match_percent !== undefined ? `Match ${job.match_percent}%` : "Unscored";
+  td.innerHTML = `<strong>${escapeHtml(score)}${badge}</strong> — ${escapeHtml(job.match_reasoning || "")}`;
+  detail.appendChild(td);
+  tr.after(detail);
+}
+
+function closeReasoningRow(job) {
+  const existing = document.querySelector(`tr.reasoning-row[data-job-id="${job.id}"]`);
+  if (existing) existing.remove();
+}
+function closeAllReasoningRows() {
+  document.querySelectorAll("tr.reasoning-row").forEach((el) => el.remove());
 }
 
 // Text/number/textarea cells: click swaps in an input; commit on Enter or
@@ -1055,8 +1163,10 @@ async function pollDiscovery(runId) {
     btnRefresh.textContent = "Refresh Jobs";
 
     const newJobs = status.new_jobs || 0;
+    const matched = status.matched || 0;
     const errors = status.errors || [];
     let msg = `${newJobs} new job${newJobs === 1 ? "" : "s"} found`;
+    if (matched) msg += ` · ${matched} matched`;
     if (errors.length) {
       const unsupported = errors.filter((e) => /unsupported/i.test(e.reason || ""));
       const realErrors = errors.filter((e) => !/unsupported/i.test(e.reason || ""));

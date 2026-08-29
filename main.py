@@ -19,6 +19,7 @@ from config import DISCOVERY_DELAY_SECONDS, STATIC_DIR, UPLOADS_DIR
 from db.connection import get_connection
 from modules import cv_parser
 from modules import discovery as discovery_module
+from modules import matching as matching_module
 
 app = FastAPI(title="Hunter")
 
@@ -125,6 +126,16 @@ def _run_discovery_task(run_id: str, company_id: int | None) -> None:
             if idx < len(companies) - 1 and DISCOVERY_DELAY_SECONDS:
                 time.sleep(DISCOVERY_DELAY_SECONDS)
 
+        # Phase 6: score every newly discovered (still unscored) job.
+        matched = 0
+        try:
+            result = matching_module.match_new_jobs()
+            matched = int(result.get("matched", 0) or 0)
+            with _discovery_lock:
+                _discovery_state["matched"] = matched
+        except Exception as exc:  # noqa: BLE001 — matching must not abort discovery batch
+            errors.append({"company": "_matching", "reason": f"matching error: {exc}"[:300]})
+
         with _discovery_lock:
             _discovery_state.update(
                 {
@@ -132,6 +143,7 @@ def _run_discovery_task(run_id: str, company_id: int | None) -> None:
                     "companies_done": total,
                     "companies_total": total,
                     "new_jobs": new_jobs_total,
+                    "matched": matched,
                     "errors": list(errors),
                 }
             )

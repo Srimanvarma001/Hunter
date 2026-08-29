@@ -447,3 +447,45 @@ button.primary:disabled {
   border-radius: 3px;
   border: 1px solid #ffe0a3;
 }
+
+/* --- matching (Phase 6) --------------------------------------------------- */
+
+.match-cell.match-high {
+  background: #e6f4ea;
+  color: #1e7a34;
+  font-weight: 600;
+}
+
+.match-cell.match-mid {
+  background: #fff8e1;
+  color: #7a4a00;
+  font-weight: 600;
+}
+
+.match-cell.match-low {
+  background: #f5f5f5;
+  color: #666;
+}
+
+.match-cell.match-none {
+  color: #999;
+}
+
+.match-cell.has-reasoning {
+  cursor: pointer;
+  text-decoration: underline dotted #9db4e8;
+}
+
+.match-cell.has-reasoning:hover {
+  background: #e8f0fe !important;
+}
+
+.reasoning-row td.reasoning-cell {
+  background: #f0f4ff;
+  border-top: 2px solid #9db4e8;
+  padding: 10px 12px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: #333;
+  white-space: normal;
+}

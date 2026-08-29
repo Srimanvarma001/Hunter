@@ -319,4 +319,14 @@ def run_discovery(company_id: int | None = None) -> dict:
         if idx < len(companies) - 1 and DISCOVERY_DELAY_SECONDS:
             time.sleep(DISCOVERY_DELAY_SECONDS)
 
-    return {"new_jobs": new_jobs_total, "errors": errors}
+    # Phase 6: score every newly discovered (still unscored) job.
+    matched = 0
+    try:
+        from modules.matching import match_new_jobs as _match_new_jobs
+
+        result = _match_new_jobs()
+        matched = int(result.get("matched", 0) or 0)
+    except Exception as exc:  # noqa: BLE001 — matching must not abort discovery batch
+        errors.append({"company": "_matching", "reason": f"matching error: {exc}"[:300]})
+
+    return {"new_jobs": new_jobs_total, "matched": matched, "errors": errors}
