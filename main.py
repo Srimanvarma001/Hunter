@@ -13,6 +13,9 @@ from fastapi import BackgroundTasks, Body, FastAPI, File, HTTPException, UploadF
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+import logging
+import re
+
 import db.init_db as init_db_module
 import db.queries as queries
 from config import DISCOVERY_DELAY_SECONDS, STATIC_DIR, UPLOADS_DIR
@@ -22,6 +25,29 @@ from modules import cover_letter as cover_letter_module
 from modules import cv_parser
 from modules import discovery as discovery_module
 from modules import matching as matching_module
+
+logger = logging.getLogger("hunter")
+
+# --- validation helpers (Phase 10) -----------------------------------------
+
+_URL_RE = re.compile(r"^https?://.+\..+", re.IGNORECASE)
+
+
+def _is_valid_url(url: str) -> bool:
+    """Very small helper: must look like http(s)://host.tld ."""
+    if not isinstance(url, str):
+        return False
+    url = url.strip()
+    if not url:
+        return False
+    return bool(_URL_RE.match(url))
+
+
+def _non_blank(value, field_name: str) -> str:
+    """Validate non-blank string, return stripped or raise 400-style ValueError."""
+    if value is None or not str(value).strip():
+        raise ValueError(f"{field_name} is required")
+    return str(value).strip()
 
 app = FastAPI(title="Hunter")
 
@@ -330,17 +356,25 @@ def list_companies() -> list[dict]:
 @app.post("/api/companies")
 def create_company(payload: dict = Body(...)) -> dict:
     """Add a company (name + careers URL). ATS type is auto-detected."""
-    name = payload.get("name")
+    try:
+        name = _non_blank(payload.get("name"), "company name")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     careers_url = payload.get("careers_url") or payload.get("careersUrl") or payload.get("url")
-    if not name or not str(name).strip():
-        raise HTTPException(400, "company name is required")
-    if not careers_url or not str(careers_url).strip():
-        raise HTTPException(400, "careers URL is required")
+    try:
+        careers_url = _non_blank(careers_url, "careers URL")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not _is_valid_url(careers_url):
+        raise HTTPException(400, "careers URL must start with https:// and look like a valid URL")
     ats_type = discovery_module.detect_ats_type(str(careers_url).strip())
     try:
-        return queries.create_company(name, careers_url, ats_type)
+        result = queries.create_company(name, careers_url, ats_type)
+        logger.info("company created %s -> %s (%s)", name, careers_url, ats_type)
+        return result
     except ValueError as exc:
         msg = str(exc)
+        logger.warning("create_company failed: %s", msg)
         if "already exists" in msg:
             raise HTTPException(409, msg) from None
         raise HTTPException(400, msg) from None
@@ -362,7 +396,10 @@ def update_company(company_id: int, payload: dict = Body(...)) -> dict:
             raise HTTPException(400, f"not editable: {', '.join(sorted(bad))}")
     updates: dict = {}
     if "name" in payload:
-        updates["name"] = payload["name"]
+        try:
+            updates["name"] = _non_blank(payload["name"], "company name")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
     # Accept careers_url alias variants
     url_val = None
     for key in ("careers_url", "careersUrl", "url"):
@@ -370,6 +407,12 @@ def update_company(company_id: int, payload: dict = Body(...)) -> dict:
             url_val = payload[key]
             break
     if url_val is not None:
+        try:
+            url_val = _non_blank(url_val, "careers URL")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if not _is_valid_url(url_val):
+            raise HTTPException(400, "careers URL must start with https:// and look like a valid URL")
         updates["careers_url"] = url_val
         updates["ats_type"] = discovery_module.detect_ats_type(str(url_val).strip())
     if "ats_type" in payload and "careers_url" not in updates and "careersUrl" not in payload and "url" not in payload:
