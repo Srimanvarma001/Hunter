@@ -17,6 +17,7 @@ import db.init_db as init_db_module
 import db.queries as queries
 from config import DISCOVERY_DELAY_SECONDS, STATIC_DIR, UPLOADS_DIR
 from db.connection import get_connection
+from modules import apply_pipeline as apply_pipeline_module
 from modules import cover_letter as cover_letter_module
 from modules import cv_parser
 from modules import discovery as discovery_module
@@ -159,10 +160,50 @@ def _run_discovery_task(run_id: str, company_id: int | None) -> None:
             )
 
 
+# --- apply state (Phase 8) ---------------------------------------------------
+_apply_lock = threading.Lock()
+_apply_states: dict[int, dict] = {}  # job_id -> {state, message, status_after, error}
+
+
+def _run_apply_task(job_id: int, mode: str) -> None:
+    """Background worker for apply — updates _apply_states and DB."""
+    try:
+        with _apply_lock:
+            _apply_states[job_id] = {"state": "filling", "message": "Filling form…", "status_after": None}
+        result = apply_pipeline_module.apply_to_job(job_id, mode=mode)
+        state = result.get("state", "done")
+        # Normalize: done/handed_off/preview_done are final
+        final_status = result.get("status_after")
+        with _apply_lock:
+            _apply_states[job_id] = {
+                "state": state,
+                "message": result.get("message", ""),
+                "status_after": final_status,
+                "classification": result.get("classification"),
+            }
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc) if str(exc) else type(exc).__name__
+        with _apply_lock:
+            _apply_states[job_id] = {"state": "error", "message": msg[:500], "status_after": None}
+
+
 @app.on_event("startup")
 def startup() -> None:
     """Create tables if missing (idempotent)."""
     init_db_module.init_db()
+    # Setup logging (Phase 10) — file + console
+    try:
+        import logging
+
+        log_path = Path(STATIC_DIR).parent / "hunter.log"
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+            handlers=[logging.FileHandler(log_path), logging.StreamHandler()],
+            force=False,
+        )
+    except Exception:
+        pass
 
 
 @app.get("/")
@@ -490,6 +531,80 @@ def get_cover_letter(job_id: int) -> dict:
     if job is None:
         raise HTTPException(404, f"no job with id {job_id}")
     return {"cover_letter": job.get("cover_letter"), "job": job}
+
+
+# --- apply pipeline (Phase 8 + 9) -------------------------------------------
+
+
+@app.post("/api/jobs/{job_id}/apply", status_code=202)
+def start_apply(
+    job_id: int, background_tasks: BackgroundTasks, payload: dict = Body(default={})
+) -> dict:
+    """Start the apply pipeline for one job (background task).
+
+    Preconditions: job exists, has URL, not already applied, CV present,
+    resume file exists. Mode: 'auto' (default) or 'preview'.
+    Returns 202 {started: true}; poll GET /api/jobs/{id}/apply-status.
+    """
+    job = queries.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, f"no job with id {job_id}")
+
+    mode = "auto"
+    if isinstance(payload, dict) and payload.get("mode"):
+        mode = str(payload["mode"]).strip().lower()
+        if mode not in ("auto", "preview"):
+            raise HTTPException(400, "mode must be 'auto' or 'preview'")
+
+    # Precondition: not already terminal
+    if job.get("status") in ("applied", "interview", "rejected") and mode == "auto":
+        raise HTTPException(400, f"job already {job['status']} — cannot re-apply (set status back to shortlisted to retry)")
+
+    if not (job.get("url") or "").strip():
+        raise HTTPException(400, "job has no apply URL — add a URL first")
+
+    cv = queries.get_cv()
+    if not cv:
+        raise HTTPException(400, "no CV found — upload and parse a CV first")
+    # Resume file check (same as pipeline, but fail fast here)
+    raw = (cv.get("raw_file_path") or "").strip()
+    if not raw:
+        raise HTTPException(400, "no resume file on CV — re-upload your CV")
+    from pathlib import Path as _P
+    from config import BASE_DIR as _BD
+
+    p = _P(raw)
+    if not p.is_absolute():
+        p = _BD / p
+    if not p.exists():
+        raise HTTPException(400, f"resume file not found: {raw} — re-upload your CV")
+
+    with _apply_lock:
+        # If already running, return existing
+        cur = _apply_states.get(job_id)
+        if cur and cur.get("state") in ("filling", "submitting", "running"):
+            return {"started": True, "state": cur["state"], "message": "already running"}
+        _apply_states[job_id] = {"state": "filling", "message": "Starting…", "status_after": None}
+
+    background_tasks.add_task(_run_apply_task, job_id, mode)
+    return {"started": True, "job_id": job_id, "mode": mode}
+
+
+@app.get("/api/jobs/{job_id}/apply-status")
+def apply_status(job_id: int) -> dict:
+    """Poll status of an in-progress apply run."""
+    job = queries.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, f"no job with id {job_id}")
+    with _apply_lock:
+        state = _apply_states.get(job_id)
+        if state is None:
+            return {"state": "idle", "message": "no apply run yet", "status_after": job.get("status")}
+        # Include current job status for convenience
+        out = dict(state)
+        out["job_status"] = job.get("status")
+        out["job_applied"] = job.get("applied")
+        return out
 
 
 # Static assets (css/js) — keep after routes so "/" isn't shadowed.

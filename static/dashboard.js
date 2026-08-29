@@ -378,9 +378,10 @@ function actionsCell(job) {
   applyBtn.className = "action-btn apply-btn";
   applyBtn.disabled = !canApply || !job.url;
   applyBtn.title = !job.url ? "No apply URL" : canApply ? "Apply to this job" : `Cannot apply from status "${job.status}"`;
-  // Click handler wired in Phase 8; for now show hint
-  applyBtn.addEventListener("click", () => {
-    if (typeof window.triggerApply === "function") window.triggerApply(job);
+  // Click handler: auto by default, preview on Ctrl/Cmd+click
+  applyBtn.addEventListener("click", (e) => {
+    if (e.ctrlKey || e.metaKey) return; // document listener handles preview
+    if (typeof window.triggerApply === "function") window.triggerApply(job, "auto");
     else setStatus("Apply pipeline lands in Phase 8 — use Cover Letter for now", false);
   });
   td.appendChild(applyBtn);
@@ -1417,5 +1418,96 @@ if (btnRefresh) {
     }
   });
 }
+
+// --- apply pipeline (Phase 8 + 9) ------------------------------------------
+
+const applyPollTimers = new Map(); // jobId -> intervalId
+
+async function pollApply(jobId) {
+  try {
+    const res = await fetch(`/api/jobs/${jobId}/apply-status`);
+    if (!res.ok) throw new Error(`GET apply-status → ${res.status}`);
+    const data = await res.json();
+    const job = jobs.find((j) => j.id === jobId);
+    if (!job) return;
+    const state = data.state || "idle";
+    if (state === "filling" || state === "submitting" || state === "running") {
+      job._applyState = data.message || state;
+      setStatus(`Job ${jobId}: ${data.message || state}`);
+      rerenderRow(job);
+      return;
+    }
+    // terminal states
+    clearInterval(applyPollTimers.get(jobId));
+    applyPollTimers.delete(jobId);
+    job._applyState = null;
+    if (state === "done") {
+      setStatus(`Job ${jobId}: ${data.message || "Applied — check confirmation email"}`);
+    } else if (state === "handed_off") {
+      setStatus(`Job ${jobId}: ${data.message || "Ready for review — please submit manually"}`, false);
+    } else if (state === "preview_done") {
+      setStatus(`Job ${jobId}: ${data.message || "Preview done"}`);
+    } else if (state === "error") {
+      setStatus(`Job ${jobId} apply failed: ${data.message}`, true);
+    } else {
+      setStatus(`Job ${jobId}: ${state}`);
+    }
+    await fetchJobs();
+  } catch (err) {
+    const job = jobs.find((j) => j.id === jobId);
+    if (job) job._applyState = null;
+    clearInterval(applyPollTimers.get(jobId));
+    applyPollTimers.delete(jobId);
+    setStatus(`Apply poll failed: ${err.message}`, true);
+  }
+}
+
+window.triggerApply = async function triggerApply(job, mode) {
+  const jobId = job.id;
+  if (applyPollTimers.has(jobId)) {
+    setStatus(`Job ${jobId} apply already running`, true);
+    return;
+  }
+  // mode: auto (default) or preview (Ctrl+click)
+  const chosenMode = mode || "auto";
+  // For handed-off jobs, confirm resuming
+  if (job.status === "ready_for_review" && chosenMode === "auto") {
+    // No confirm needed — just re-trigger (user will resume manually after)
+  }
+  if (job.cover_letter) {
+    // fine
+  }
+  try {
+    const res = await fetch(`/api/jobs/${jobId}/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: chosenMode }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+    setStatus(`Job ${jobId}: apply started (${chosenMode})…`);
+    job._applyState = "Filling…";
+    rerenderRow(job);
+    const timer = setInterval(() => pollApply(jobId), 800);
+    applyPollTimers.set(jobId, timer);
+    setTimeout(() => pollApply(jobId), 400);
+  } catch (err) {
+    setStatus(`Apply failed: ${err.message}`, true);
+  }
+};
+
+// Ctrl/Cmd+click on Apply triggers preview mode (fill without submit) for selector testing
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".apply-btn");
+  if (!btn) return;
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    const tr = btn.closest("tr[data-job-id]");
+    if (!tr) return;
+    const jobId = parseInt(tr.dataset.jobId, 10);
+    const job = jobs.find((j) => j.id === jobId);
+    if (job) window.triggerApply(job, "preview");
+  }
+});
 
 fetchJobs();
