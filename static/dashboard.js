@@ -119,6 +119,10 @@ function renderTable() {
     th.textContent = col.label;
     head.appendChild(th);
   }
+  const thActions = document.createElement("th");
+  thActions.textContent = "Actions";
+  thActions.style.whiteSpace = "nowrap";
+  head.appendChild(thActions);
 
   const body = document.getElementById("jobs-body");
   body.innerHTML = "";
@@ -135,6 +139,7 @@ function renderRow(job) {
   for (const col of COLUMNS) {
     tr.appendChild(renderCell(job, col));
   }
+  tr.appendChild(actionsCell(job));
   return tr;
 }
 
@@ -238,25 +243,6 @@ function startNumberEdit(td, job, col) {
     if (event.key === "Escape") { event.preventDefault(); cancel(); }
     else if (event.key === "Enter") { event.preventDefault(); input.blur(); }
   });
-}
-
-function toggleReasoningRow(job) {
-  const existing = document.querySelector(`tr.reasoning-row[data-job-id="${job.id}"]`);
-  if (existing) { existing.remove(); return; }
-  closeAllReasoningRows();
-  const tr = document.querySelector(`tr[data-job-id="${job.id}"]`);
-  if (!tr) return;
-  const detail = document.createElement("tr");
-  detail.className = "reasoning-row";
-  detail.dataset.jobId = job.id;
-  const td = document.createElement("td");
-  td.colSpan = COLUMNS.length;
-  td.className = "reasoning-cell";
-  const badge = job.profile_used ? ` · Profile: ${escapeHtml(job.profile_used)}` : "";
-  const score = job.match_percent !== null && job.match_percent !== undefined ? `Match ${job.match_percent}%` : "Unscored";
-  td.innerHTML = `<strong>${escapeHtml(score)}${badge}</strong> — ${escapeHtml(job.match_reasoning || "")}`;
-  detail.appendChild(td);
-  tr.after(detail);
 }
 
 function closeReasoningRow(job) {
@@ -370,6 +356,71 @@ function appliedCell(td, job) {
   });
   return td;
 }
+
+function actionsCell(job) {
+  const td = document.createElement("td");
+  td.className = "actions-cell";
+  td.style.whiteSpace = "nowrap";
+  td.style.minWidth = "160px";
+
+  const clBtn = document.createElement("button");
+  clBtn.textContent = job.cover_letter ? "Edit Letter" : "Cover Letter";
+  clBtn.title = job.cover_letter ? "View / edit cover letter" : "Generate cover letter";
+  clBtn.className = job.cover_letter ? "action-btn has-letter" : "action-btn";
+  clBtn.style.marginRight = "6px";
+  clBtn.addEventListener("click", () => openCoverModal(job));
+  td.appendChild(clBtn);
+
+  const applyBtn = document.createElement("button");
+  // Phase 8 will enable real apply; for Phase 7 show disabled placeholder
+  const canApply = ["shortlisted", "ready_for_review", "found", "saved"].includes(job.status);
+  applyBtn.textContent = job.status === "ready_for_review" ? "Resume" : "Apply";
+  applyBtn.className = "action-btn apply-btn";
+  applyBtn.disabled = !canApply || !job.url;
+  applyBtn.title = !job.url ? "No apply URL" : canApply ? "Apply to this job" : `Cannot apply from status "${job.status}"`;
+  // Click handler wired in Phase 8; for now show hint
+  applyBtn.addEventListener("click", () => {
+    if (typeof window.triggerApply === "function") window.triggerApply(job);
+    else setStatus("Apply pipeline lands in Phase 8 — use Cover Letter for now", false);
+  });
+  td.appendChild(applyBtn);
+
+  // Per-job apply progress line (Phase 8)
+  if (job._applyState) {
+    const prog = document.createElement("div");
+    prog.className = "apply-progress placeholder";
+    prog.style.fontSize = "0.75rem";
+    prog.style.marginTop = "4px";
+    prog.textContent = job._applyState;
+    td.appendChild(prog);
+  }
+
+  return td;
+}
+
+function toggleReasoningRow(job) {
+  const existing = document.querySelector(`tr.reasoning-row[data-job-id="${job.id}"]`);
+  if (existing) { existing.remove(); return; }
+  closeAllReasoningRows();
+  const tr = document.querySelector(`tr[data-job-id="${job.id}"]`);
+  if (!tr) return;
+  const detail = document.createElement("tr");
+  detail.className = "reasoning-row";
+  detail.dataset.jobId = job.id;
+  const td = document.createElement("td");
+  td.colSpan = COLUMNS.length + 1;
+  td.className = "reasoning-cell";
+  const badge = job.profile_used ? ` · Profile: ${escapeHtml(job.profile_used)}` : "";
+  const score = job.match_percent !== null && job.match_percent !== undefined ? `Match ${job.match_percent}%` : "Unscored";
+  td.innerHTML = `<strong>${escapeHtml(score)}${badge}</strong> — ${escapeHtml(job.match_reasoning || "")}`;
+  detail.appendChild(td);
+  tr.after(detail);
+}
+
+// Keep original toggleReasoningRow alias for matchPercentCell compatibility (overridden above)
+// (no-op duplicate removed)
+
+
 
 // --- CV upload & editing (Phase 2) -----------------------------------------
 
@@ -1094,6 +1145,147 @@ function companyEditRow(c) {
   return card;
 }
 
+// --- cover letter (Phase 7) --------------------------------------------------
+
+const coverModal = document.getElementById("cover-modal");
+const coverModalBody = document.getElementById("cover-modal-body");
+let coverJob = null;
+
+function openCoverModal(job) {
+  coverJob = job;
+  coverModal.classList.remove("hidden");
+  renderCoverModal();
+}
+
+function closeCoverModal() {
+  coverModal.classList.add("hidden");
+  coverJob = null;
+}
+
+async function renderCoverModal() {
+  if (!coverJob) return;
+  const job = coverJob;
+  coverModalBody.innerHTML = "";
+  const title = el("p", "placeholder", `${job.role} at ${job.company}`);
+  title.style.margin = "0 0 12px";
+  title.style.fontWeight = "600";
+  coverModalBody.appendChild(title);
+
+  if (job.profile_used) {
+    const p = el("p", "placeholder", `Profile: ${job.profile_used} · Match ${job.match_percent ?? "—"}%`);
+    p.style.fontSize = "0.85rem";
+    p.style.margin = "0 0 12px";
+    coverModalBody.appendChild(p);
+  }
+
+  const existing = job.cover_letter || "";
+  const hasLetter = !!existing.trim();
+
+  const textarea = document.createElement("textarea");
+  textarea.id = "cover-textarea";
+  textarea.rows = 14;
+  textarea.style.width = "100%";
+  textarea.style.fontFamily = "inherit";
+  textarea.style.padding = "8px";
+  textarea.style.border = "1px solid #d0d0d0";
+  textarea.style.borderRadius = "6px";
+  textarea.style.resize = "vertical";
+  textarea.value = existing;
+  textarea.placeholder = hasLetter ? "" : "No letter yet — click Generate to create one.";
+  coverModalBody.appendChild(textarea);
+
+  const row = el("div", null, null);
+  row.style.display = "flex";
+  row.style.gap = "8px";
+  row.style.marginTop = "12px";
+  row.style.flexWrap = "wrap";
+
+  const genBtn = el("button", "primary", hasLetter ? "Regenerate" : "Generate Cover Letter");
+  genBtn.type = "button";
+  const saveBtn = el("button", null, "Save");
+  saveBtn.type = "button";
+  saveBtn.style.padding = "8px 16px";
+  saveBtn.style.border = "1px solid #d0d0d0";
+  saveBtn.style.borderRadius = "6px";
+  saveBtn.style.background = "#fff";
+  saveBtn.style.cursor = "pointer";
+  const closeBtn = el("button", null, "Close");
+  closeBtn.type = "button";
+  closeBtn.style.padding = "8px 16px";
+  closeBtn.style.border = "1px solid #d0d0d0";
+  closeBtn.style.borderRadius = "6px";
+  closeBtn.style.background = "#fff";
+  closeBtn.style.cursor = "pointer";
+
+  genBtn.addEventListener("click", async () => {
+    if (hasLetter && textarea.value.trim() !== existing.trim()) {
+      if (!confirm("Regenerating will overwrite your edits. Continue?")) return;
+    } else if (hasLetter) {
+      if (!confirm("Regenerate and overwrite the existing letter?")) return;
+    }
+    genBtn.disabled = true;
+    genBtn.textContent = "Generating…";
+    setStatus("Generating cover letter…");
+    try {
+      const res = await fetch(`/api/jobs/${job.id}/cover-letter`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      job.cover_letter = body.cover_letter;
+      // Also sync in global jobs array
+      const idx = jobs.findIndex((j) => j.id === job.id);
+      if (idx !== -1) jobs[idx].cover_letter = body.cover_letter;
+      textarea.value = body.cover_letter;
+      setStatus("Cover letter generated — edit then Save");
+      // Re-render row so button label flips to Edit Letter
+      rerenderRow(job);
+    } catch (err) {
+      setStatus(`Cover letter failed: ${err.message}`, true);
+    } finally {
+      genBtn.disabled = false;
+      genBtn.textContent = "Regenerate";
+    }
+  });
+
+  saveBtn.addEventListener("click", async () => {
+    const letter = textarea.value;
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving…";
+    try {
+      const res = await fetch(`/api/jobs/${job.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cover_letter: letter }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      job.cover_letter = body.cover_letter;
+      const idx = jobs.findIndex((j) => j.id === job.id);
+      if (idx !== -1) jobs[idx].cover_letter = body.cover_letter;
+      setStatus("Cover letter saved");
+      rerenderRow(job);
+    } catch (err) {
+      setStatus(`Save failed: ${err.message}`, true);
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save";
+    }
+  });
+
+  closeBtn.addEventListener("click", closeCoverModal);
+
+  row.append(genBtn, saveBtn, closeBtn);
+  coverModalBody.appendChild(row);
+
+  const hint = el("p", "placeholder", "Tip: generate, edit in place, then Save. The letter is stored on the job row and used when you Apply.");
+  hint.style.fontSize = "0.8rem";
+  hint.style.marginTop = "8px";
+  coverModalBody.appendChild(hint);
+}
+
 // --- boot ------------------------------------------------------------------
 
 btnCv.addEventListener("click", async () => {
@@ -1129,6 +1321,11 @@ btnCompanies.addEventListener("click", async () => {
 companiesModal.querySelector(".modal-close").addEventListener("click", closeCompaniesModal);
 companiesModal.addEventListener("click", (event) => {
   if (event.target === companiesModal) closeCompaniesModal();
+});
+
+coverModal.querySelector(".modal-close").addEventListener("click", closeCoverModal);
+coverModal.addEventListener("click", (event) => {
+  if (event.target === coverModal) closeCoverModal();
 });
 
 // --- discovery (Phase 5) ---------------------------------------------------

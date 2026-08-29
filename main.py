@@ -17,6 +17,7 @@ import db.init_db as init_db_module
 import db.queries as queries
 from config import DISCOVERY_DELAY_SECONDS, STATIC_DIR, UPLOADS_DIR
 from db.connection import get_connection
+from modules import cover_letter as cover_letter_module
 from modules import cv_parser
 from modules import discovery as discovery_module
 from modules import matching as matching_module
@@ -425,6 +426,70 @@ def patch_job(job_id: int, payload: dict = Body(...)) -> dict:
     if job is None:
         raise HTTPException(404, f"no job with id {job_id}")
     return job
+
+
+# --- cover letters (Phase 7) -------------------------------------------------
+
+
+@app.post("/api/jobs/{job_id}/cover-letter")
+def generate_cover_letter(job_id: int, payload: dict = Body(default={})) -> dict:
+    """Generate (or regenerate) a tailored cover letter for a job.
+
+    Uses cv_data + matched profile (or profile_id from body) to call Claude.
+    Stores the result in jobs.cover_letter and returns it. Regeneration
+    overwrites the existing letter (UI confirms before calling).
+    """
+    job = queries.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, f"no job with id {job_id}")
+
+    cv = queries.get_cv()
+    if not cv:
+        raise HTTPException(400, "no CV found — upload and parse a CV first")
+
+    # Resolve profile: explicit payload.profile_id > job.profile_id > first profile > None
+    profile = None
+    requested_profile_id = None
+    if isinstance(payload, dict):
+        requested_profile_id = payload.get("profile_id") or payload.get("profileId")
+    if requested_profile_id is not None:
+        try:
+            requested_profile_id = int(requested_profile_id)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "profile_id must be an integer") from None
+        profile = queries.get_profile(requested_profile_id)
+        if profile is None:
+            raise HTTPException(404, f"no profile with id {requested_profile_id}")
+    elif job.get("profile_id"):
+        profile = queries.get_profile(job["profile_id"])
+    else:
+        # Fall back to first profile if any
+        all_profiles = queries.list_profiles()
+        profile = all_profiles[0] if all_profiles else None
+
+    try:
+        letter = cover_letter_module.generate_cover_letter(cv, job, profile)
+    except cover_letter_module.CoverLetterError as exc:
+        raise HTTPException(500, str(exc)) from None
+
+    # Persist to job row
+    try:
+        updated = queries.update_job(job_id, cover_letter=letter)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if updated is None:
+        raise HTTPException(404, f"no job with id {job_id}")
+
+    return {"cover_letter": letter, "job": updated}
+
+
+@app.get("/api/jobs/{job_id}/cover-letter")
+def get_cover_letter(job_id: int) -> dict:
+    """Fetch the stored cover letter for a job (if any)."""
+    job = queries.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, f"no job with id {job_id}")
+    return {"cover_letter": job.get("cover_letter"), "job": job}
 
 
 # Static assets (css/js) — keep after routes so "/" isn't shadowed.
