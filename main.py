@@ -3,21 +3,147 @@
 Routes validate input and orchestrate; all SQL lives in db/queries.py.
 """
 
+import threading
+import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import db.init_db as init_db_module
 import db.queries as queries
-from config import STATIC_DIR, UPLOADS_DIR
+from config import DISCOVERY_DELAY_SECONDS, STATIC_DIR, UPLOADS_DIR
 from db.connection import get_connection
 from modules import cv_parser
 from modules import discovery as discovery_module
 
 app = FastAPI(title="Hunter")
+
+# --- discovery state (Phase 5) ------------------------------------------------
+# Single-user local tool — a module-level dict is sufficient (no Redis).
+# Protected by a lock because background tasks run in a threadpool.
+_discovery_lock = threading.Lock()
+_discovery_state: dict = {
+    "run_id": None,
+    "state": "idle",  # idle | running | done | error
+    "companies_done": 0,
+    "companies_total": 0,
+    "new_jobs": 0,
+    "matched": 0,
+    "errors": [],
+}
+
+
+def _run_discovery_task(run_id: str, company_id: int | None) -> None:
+    """Background worker for discovery — updates _discovery_state incrementally."""
+    try:
+        companies = queries.list_companies()
+        if company_id is not None:
+            companies = [c for c in companies if c["id"] == company_id]
+            if not companies:
+                with _discovery_lock:
+                    _discovery_state.update(
+                        {
+                            "run_id": run_id,
+                            "state": "error",
+                            "companies_done": 0,
+                            "companies_total": 0,
+                            "new_jobs": 0,
+                            "matched": 0,
+                            "errors": [{"company": str(company_id), "reason": f"no company with id {company_id}"}],
+                        }
+                    )
+                return
+
+        total = len(companies)
+        with _discovery_lock:
+            _discovery_state.update(
+                {
+                    "run_id": run_id,
+                    "state": "running",
+                    "companies_done": 0,
+                    "companies_total": total,
+                    "new_jobs": 0,
+                    "matched": 0,
+                    "errors": [],
+                }
+            )
+
+        new_jobs_total = 0
+        errors: list[dict] = []
+
+        for idx, company in enumerate(companies):
+            ats_type = (company.get("ats_type") or "").strip().lower()
+            careers_url = company.get("careers_url") or ""
+            company_name = company.get("name") or f"company #{company['id']}"
+
+            if ats_type == "unsupported" or ats_type not in ("greenhouse", "lever"):
+                errors.append({"company": company_name, "reason": "unsupported ATS — skipped"})
+                with _discovery_lock:
+                    _discovery_state["companies_done"] = idx + 1
+                    _discovery_state["errors"] = list(errors)
+                if idx < len(companies) - 1 and DISCOVERY_DELAY_SECONDS:
+                    time.sleep(DISCOVERY_DELAY_SECONDS)
+                continue
+
+            try:
+                if ats_type == "greenhouse":
+                    fetched = discovery_module.fetch_greenhouse(careers_url)
+                else:
+                    fetched = discovery_module.fetch_lever(careers_url)
+
+                inserted = queries.upsert_jobs(company, fetched)
+                new_jobs_total += inserted
+
+                # Update last_checked on success.
+                now = datetime.now().isoformat(timespec="seconds")
+                conn = get_connection()
+                try:
+                    conn.execute("UPDATE companies SET last_checked = ? WHERE id = ?", (now, company["id"]))
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                with _discovery_lock:
+                    _discovery_state["new_jobs"] = new_jobs_total
+                    _discovery_state["errors"] = list(errors)
+
+            except Exception as exc:  # noqa: BLE001 — per-company, never abort batch
+                # Preserve network/validation details for the UI.
+                msg = str(exc) if str(exc) else type(exc).__name__
+                # requests adds extra context; keep it short.
+                errors.append({"company": company_name, "reason": msg[:300]})
+                with _discovery_lock:
+                    _discovery_state["errors"] = list(errors)
+
+            with _discovery_lock:
+                _discovery_state["companies_done"] = idx + 1
+
+            if idx < len(companies) - 1 and DISCOVERY_DELAY_SECONDS:
+                time.sleep(DISCOVERY_DELAY_SECONDS)
+
+        with _discovery_lock:
+            _discovery_state.update(
+                {
+                    "state": "done",
+                    "companies_done": total,
+                    "companies_total": total,
+                    "new_jobs": new_jobs_total,
+                    "errors": list(errors),
+                }
+            )
+
+    except Exception as exc:  # noqa: BLE001 — top-level guard
+        with _discovery_lock:
+            _discovery_state.update(
+                {
+                    "state": "error",
+                    "errors": [{"company": "_system", "reason": str(exc)[:500]}],
+                }
+            )
 
 
 @app.on_event("startup")
@@ -214,6 +340,55 @@ def delete_company(company_id: int) -> dict:
     if not deleted:
         raise HTTPException(404, f"no company with id {company_id}")
     return {"ok": True}
+
+
+# --- discovery (Phase 5) ---------------------------------------------------
+
+
+@app.post("/api/discovery/run", status_code=202)
+def trigger_discovery(
+    background_tasks: BackgroundTasks,
+    payload: dict = Body(default={}),
+) -> dict:
+    """Trigger discovery + dedupe for all companies (or one when company_id set).
+
+    Runs as a background task; poll GET /api/discovery/status for progress.
+    """
+    raw_id = payload.get("company_id") if isinstance(payload, dict) else None
+    if raw_id is None and isinstance(payload, dict):
+        raw_id = payload.get("companyId") or payload.get("id")
+    company_id = None
+    if raw_id is not None:
+        try:
+            company_id = int(raw_id)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "company_id must be an integer") from None
+        if queries.get_company(company_id) is None:
+            raise HTTPException(404, f"no company with id {company_id}")
+
+    run_id = uuid.uuid4().hex[:8]
+    # Seed the state synchronously so the poller sees "running" immediately.
+    with _discovery_lock:
+        _discovery_state.update(
+            {
+                "run_id": run_id,
+                "state": "running",
+                "companies_done": 0,
+                "companies_total": 0,
+                "new_jobs": 0,
+                "matched": 0,
+                "errors": [],
+            }
+        )
+    background_tasks.add_task(_run_discovery_task, run_id, company_id)
+    return {"started": True, "run_id": run_id}
+
+
+@app.get("/api/discovery/status")
+def discovery_status() -> dict:
+    """Poll progress of the running (or last) discovery run."""
+    with _discovery_lock:
+        return dict(_discovery_state)
 
 
 # --- jobs (Phase 1: editable tracker) ----------------------------------------

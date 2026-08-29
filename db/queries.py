@@ -436,3 +436,59 @@ def delete_company(company_id):
         return cur.rowcount > 0
     finally:
         conn.close()
+
+
+# --- discovery (Phase 5: jobs upsert / dedupe) -------------------------------
+
+
+def upsert_jobs(company, jobs):
+    """Insert new jobs for `company`, deduplicating by url.
+
+    `company` is a dict with at least id and name (from list_companies/get_company).
+    `jobs` is a list of dicts {role, url, description, pay}.
+    Returns the count of newly inserted rows.
+
+    Dedupe key is `jobs.url` (Section 3.6). Unsupported/company-less jobs with a
+    blank url are skipped — they cannot be deduplicated and carry no value for
+    the tracker. Re-runs are idempotent: existing urls are not re-inserted.
+    """
+    if not jobs:
+        return 0
+    company_id = company.get("id")
+    company_name = (company.get("name") or "").strip() or "Unknown"
+
+    inserted = 0
+    conn = get_connection()
+    try:
+        for job in jobs:
+            role = (job.get("role") or "").strip()
+            url = (job.get("url") or "").strip()
+            description = job.get("description") or ""
+            pay = job.get("pay") or "Not listed"
+
+            # Minimal validation — role and url are required for a tracker row.
+            # Keep the row even if role is blank (rare ATS edge), but skip
+            # url-less rows because they cannot be deduplicated.
+            if not url:
+                continue
+            if not role:
+                role = "(Untitled role)"
+
+            # Dedupe by url (unique per job).
+            existing = conn.execute("SELECT id FROM jobs WHERE url = ? LIMIT 1", (url,)).fetchone()
+            if existing is not None:
+                continue
+
+            conn.execute(
+                """
+                INSERT INTO jobs
+                    (company_id, company, role, url, description, pay, status, applied, date_found)
+                VALUES (?, ?, ?, ?, ?, ?, 'found', 'no', ?)
+                """,
+                (company_id, company_name, role, url, description, pay, _now()),
+            )
+            inserted += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return inserted

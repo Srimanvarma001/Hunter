@@ -1023,4 +1023,92 @@ companiesModal.addEventListener("click", (event) => {
   if (event.target === companiesModal) closeCompaniesModal();
 });
 
+// --- discovery (Phase 5) ---------------------------------------------------
+
+const btnRefresh = document.getElementById("btn-refresh");
+let discoveryPollTimer = null;
+
+async function pollDiscovery(runId) {
+  try {
+    const res = await fetch("/api/discovery/status");
+    if (!res.ok) throw new Error(`GET /api/discovery/status → ${res.status}`);
+    const status = await res.json();
+
+    // Defensive: if run_id mismatches (another run started), stop polling.
+    if (runId && status.run_id && status.run_id !== runId) {
+      clearInterval(discoveryPollTimer);
+      discoveryPollTimer = null;
+      return;
+    }
+
+    if (status.state === "running") {
+      const done = status.companies_done || 0;
+      const total = status.companies_total || 0;
+      setStatus(total ? `Refreshing… ${done}/${total} companies` : "Refreshing…");
+      return;
+    }
+
+    // done | error | idle
+    clearInterval(discoveryPollTimer);
+    discoveryPollTimer = null;
+    btnRefresh.disabled = false;
+    btnRefresh.textContent = "Refresh Jobs";
+
+    const newJobs = status.new_jobs || 0;
+    const errors = status.errors || [];
+    let msg = `${newJobs} new job${newJobs === 1 ? "" : "s"} found`;
+    if (errors.length) {
+      const unsupported = errors.filter((e) => /unsupported/i.test(e.reason || ""));
+      const realErrors = errors.filter((e) => !/unsupported/i.test(e.reason || ""));
+      if (realErrors.length) msg += ` — ${realErrors.length} error${realErrors.length === 1 ? "" : "s"}`;
+      if (unsupported.length) msg += ` (${unsupported.length} unsupported skipped)`;
+      const detail = errors.map((e) => `${e.company}: ${e.reason}`).join("; ");
+      setStatus(msg, realErrors.length > 0);
+      if (realErrors.length) console.warn("Discovery errors:", errors);
+      // Keep a more detailed line in console; statusLine shows summary.
+      if (detail) console.log(detail);
+    } else {
+      setStatus(msg, false);
+    }
+
+    await fetchJobs();
+    // Also refresh companies list so last_checked badges update if modal is open.
+    try { await fetchCompanies(); if (!companiesModal.classList.contains("hidden")) await renderCompaniesModal(); } catch {}
+  } catch (err) {
+    clearInterval(discoveryPollTimer);
+    discoveryPollTimer = null;
+    btnRefresh.disabled = false;
+    btnRefresh.textContent = "Refresh Jobs";
+    setStatus(`Refresh failed: ${err.message}`, true);
+  }
+}
+
+if (btnRefresh) {
+  btnRefresh.disabled = false;
+  btnRefresh.addEventListener("click", async () => {
+    if (discoveryPollTimer) return; // already running
+    btnRefresh.disabled = true;
+    btnRefresh.textContent = "Refreshing…";
+    setStatus("Starting refresh…");
+    try {
+      const res = await fetch("/api/discovery/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(apiErrorMessage(body, res.status));
+      const runId = body.run_id;
+      // Poll every 700ms until done.
+      discoveryPollTimer = setInterval(() => pollDiscovery(runId), 700);
+      // Also kick an immediate poll after a short delay so spinner updates.
+      setTimeout(() => pollDiscovery(runId), 400);
+    } catch (err) {
+      btnRefresh.disabled = false;
+      btnRefresh.textContent = "Refresh Jobs";
+      setStatus(`Refresh failed: ${err.message}`, true);
+    }
+  });
+}
+
 fetchJobs();
