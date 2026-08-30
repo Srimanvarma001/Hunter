@@ -5,10 +5,11 @@ Selectors live in config.py so they can be tuned without code changes.
 """
 
 import logging
-import time
+import re
 from pathlib import Path
 
 from config import (
+    GREENHOUSE_APPLY_URL,
     GREENHOUSE_SELECTORS,
     LEVER_SELECTORS,
     SIMPLE_FORM_PATTERNS,
@@ -69,6 +70,37 @@ def _selectors_for_job(job: dict) -> dict:
     if "boards.greenhouse" in url:
         return dict(GREENHOUSE_SELECTORS)
     return dict(LEVER_SELECTORS)
+
+
+# Greenhouse board URL: boards[.eu].greenhouse.io/<board>/jobs/<job_id>
+_GH_JOBS_URL_RE = re.compile(
+    r"boards(?:\.eu)?\.greenhouse\.io/([^/?#]+)/jobs/(\d+)", re.IGNORECASE
+)
+
+
+def _apply_url_for_job(job: dict, url: str) -> str:
+    """Return the URL the browser should actually fill.
+
+    Greenhouse job postings live at `boards.greenhouse.io/<board>/jobs/<id>`,
+    which is a read-only posting page. The actual application form is the
+    simpler embed form at GREENHOUSE_APPLY_URL — route Greenhouse jobs there
+    so the allowlisted 'simple' path can find its form fields. Everything
+    else (Lever hosted pages, unknown ATS) is used as-is.
+    """
+    raw = (url or "").strip()
+    if not raw:
+        return raw
+    low = raw.lower()
+    if "boards.greenhouse.io" not in low and "boards.eu.greenhouse.io" not in low:
+        return raw
+    # Already on the embed form — leave untouched.
+    if "embed/job_app" in low:
+        return raw
+    m = _GH_JOBS_URL_RE.search(raw)
+    if m:
+        board, job_id = m.group(1), m.group(2)
+        return GREENHOUSE_APPLY_URL.format(board=board, job_id=job_id)
+    return raw
 
 
 def _split_full_name(full_name: str) -> str:
@@ -140,6 +172,11 @@ def apply_to_job(job_id: int, mode: str = "auto") -> dict:
 
     classification = classify_form(job)
     selectors = _selectors_for_job(job)
+
+    # Route Greenhouse postings to their simpler embed form so the
+    # allowlisted simple path can locate its fields (auto-submit).
+    url = _apply_url_for_job(job, url)
+    job["url"] = url
 
     # Logging
     logger.info("apply_to_job job=%s url=%s mode=%s class=%s", job_id, url, mode, classification)
