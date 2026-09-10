@@ -15,7 +15,7 @@ import anthropic
 import pdfplumber
 from docx import Document
 
-from config import ANTHROPIC_API_KEY, MODEL_PARSER
+from config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, MODEL_PARSER
 
 # Below this many characters we assume the upload is a scanned/image PDF.
 MIN_TEXT_CHARS = 100
@@ -80,37 +80,42 @@ def parse_with_claude(text):
     Strips markdown code fences before json.loads and retries once on malformed
     JSON before surfacing an error.
     """
-    if not ANTHROPIC_API_KEY:
+    if not DEEPSEEK_API_KEY:
         raise CVParseError(
-            "ANTHROPIC_API_KEY is missing from .env — add it to parse CVs."
+            "DEEPSEEK_API_KEY is missing from .env — add it to parse CVs."
         )
 
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    client = anthropic.Anthropic(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
     last_error = None
     for _attempt in range(2):
         try:
             response = client.messages.create(
                 model=MODEL_PARSER,
                 max_tokens=4096,
-                temperature=0,
                 system=SYSTEM_PROMPT,
                 messages=[{"role": "user", "content": f"CV text:\n\n{text}"}],
+                # anthropic SDK v1 removed temperature/top_p/top_k from the
+                # signature (TypeError if passed). Forward via extra_body so
+                # DeepSeek (which still honors temperature) stays deterministic.
+                extra_body={"temperature": 0},
             )
             content = "".join(
-                block.text for block in response.content if block.type == "text"
+                getattr(block, "text", "")
+                for block in response.content
+                if getattr(block, "type", None) == "text"
             )
             data = _parse_json(content)
             if not isinstance(data, dict):
-                raise ValueError("Claude returned a non-object payload")
+                raise ValueError("DeepSeek returned a non-object payload")
             return _normalize(data)
         except (json.JSONDecodeError, ValueError) as exc:
             last_error = exc  # malformed JSON — retry once, then give up
         except Exception as exc:
             # Network / API errors: let the SDK's own retries handle them, don't
             # blindly loop and burn credits.
-            raise CVParseError(f"Claude parse failed: {exc}") from None
+            raise CVParseError(f"DeepSeek parse failed: {exc}") from None
 
-    raise CVParseError(f"Claude returned unparseable JSON ({last_error})")
+    raise CVParseError(f"DeepSeek returned unparseable JSON ({last_error})")
 
 
 def _parse_json(content):

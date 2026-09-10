@@ -3,7 +3,7 @@
 generate_cover_letter(cv_data, job, profile) -> str  (Claude Sonnet 3-4 paragraphs)
 """
 
-from config import ANTHROPIC_API_KEY, MODEL_COVER_LETTER
+from config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, MODEL_COVER_LETTER
 
 
 class CoverLetterError(Exception):
@@ -26,8 +26,8 @@ def generate_cover_letter(cv_data: dict, job: dict, profile: dict | None = None)
     Raises:
         CoverLetterError on missing key or API failure (message is UI-safe).
     """
-    if not ANTHROPIC_API_KEY:
-        raise CoverLetterError("ANTHROPIC_API_KEY is missing from .env — add it to generate cover letters.")
+    if not DEEPSEEK_API_KEY:
+        raise CoverLetterError("DEEPSEEK_API_KEY is missing from .env — add it to generate cover letters.")
 
     if not cv_data:
         raise CoverLetterError("no CV found — upload and parse a CV first")
@@ -103,19 +103,23 @@ def generate_cover_letter(cv_data: dict, job: dict, profile: dict | None = None)
     )
 
     try:
-        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        client = anthropic.Anthropic(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
         response = client.messages.create(
             model=MODEL_COVER_LETTER,
-            max_tokens=1200,
-            temperature=0.7,
+            # Thinking tokens come out of max_tokens; 1200 left no headroom
+            # for thinking + letter and flaked with empty replies.
+            max_tokens=4000,
             system=system,
             messages=[{"role": "user", "content": user}],
+            # anthropic SDK v1 removed temperature (TypeError if passed).
+            # Forward via extra_body; DeepSeek still honors it.
+            extra_body={"temperature": 0.7},
         )
         text = "".join(
             block.text for block in response.content if getattr(block, "type", None) == "text"
         ).strip()
         if not text:
-            raise CoverLetterError("Claude returned an empty cover letter — try again")
+            raise CoverLetterError("DeepSeek returned an empty cover letter — try again")
         return text
     except CoverLetterError:
         raise

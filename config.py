@@ -18,9 +18,18 @@ STATIC_DIR = BASE_DIR / "static"
 
 # Env -----------------------------------------------------------------------
 # Secrets live in .env (gitignored). Loading here means any module that needs
-# the key just does `from config import ANTHROPIC_API_KEY`.
+# the key just does `from config import DEEPSEEK_API_KEY`.
+# DeepSeek is Anthropic-API compatible via DEEPSEEK_BASE_URL
+# (https://api.deepseek.com/anthropic). Model: deepseek-flash
+# (legacy alias deepseek-v4-flash still accepted, served by V4.1-Flash).
 load_dotenv(BASE_DIR / ".env")
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "") or os.getenv("ANTHROPIC_API_KEY", "")
+DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/anthropic")
+DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
+# Backwards-compat aliases (old code imported these names)
+ANTHROPIC_API_KEY = DEEPSEEK_API_KEY
+LLM_API_KEY = DEEPSEEK_API_KEY
+LLM_BASE_URL = DEEPSEEK_BASE_URL
 
 # Server --------------------------------------------------------------------
 HOST = "127.0.0.1"  # local-only by design — never expose this app to a network
@@ -31,9 +40,10 @@ MATCH_THRESHOLD = 60          # jobs >= this get a Claude explanation
 DISCOVERY_DELAY_SECONDS = 1.0  # polite pause between company fetches
 
 # Claude models (a constant, so tiers can be swapped without code changes) --
-MODEL_PARSER = "claude-haiku-4-5-20251001"  # cheap: CV structurifying
-MODEL_REASONING = "claude-haiku-4-5-20251001"  # cheap: one-line match reason
-MODEL_COVER_LETTER = "claude-sonnet-5"  # quality: letters
+# All point at DeepSeek Flash (Anthropic-compatible endpoint).
+MODEL_PARSER = "deepseek-flash"  # cheap: CV structurifying
+MODEL_REASONING = "deepseek-flash"  # cheap: one-line match reason
+MODEL_COVER_LETTER = "deepseek-flash"  # quality: letters
 
 # Job status lifecycle (Section 3.5 of architecture.md) ----------------------
 JOB_STATUSES = (

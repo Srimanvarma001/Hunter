@@ -7,7 +7,7 @@ match_new_jobs() -> dict             (scores every unscored job once)
 
 import re
 
-from config import ANTHROPIC_API_KEY, MATCH_THRESHOLD, MODEL_REASONING
+from config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, MATCH_THRESHOLD, MODEL_REASONING
 
 # ---------------------------------------------------------------------------
 # Keyword scoring
@@ -108,7 +108,7 @@ def explain_match(job: dict, profile: dict) -> str:
     `job` expects at least {role, company, description}; `profile` expects
     {name, target_keywords, cv_summary}.
     """
-    if not ANTHROPIC_API_KEY:
+    if not DEEPSEEK_API_KEY:
         return ""
 
     try:
@@ -135,13 +135,18 @@ def explain_match(job: dict, profile: dict) -> str:
     )
 
     try:
-        client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        client = anthropic.Anthropic(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
         response = client.messages.create(
             model=MODEL_REASONING,
-            max_tokens=120,
-            temperature=0,
+            # DeepSeek Flash is a thinking model: thinking tokens come out of
+            # max_tokens. 120 was enough for the sentence but not for thinking
+            # + sentence, causing flaky empty replies (stop_reason=max_tokens).
+            max_tokens=1000,
             system=system,
             messages=[{"role": "user", "content": user}],
+            # anthropic SDK v1 removed temperature (TypeError if passed).
+            # Forward via extra_body; DeepSeek still honors it.
+            extra_body={"temperature": 0},
         )
         text = "".join(
             block.text for block in response.content if getattr(block, "type", None) == "text"
